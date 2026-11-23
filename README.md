@@ -13,6 +13,13 @@ Simulation complète **ROS 2 Jazzy + Gazebo Harmonic** du démonstrateur de lign
 
 ---
 
+## Démonstration vidéo complète (Gazebo 3D + ZED 2 + Supervision)
+
+- 🎬 **[docs/media/usine40_e2e_demo.mp4](docs/media/usine40_e2e_demo.mp4)** (`1280×720` H.264, `65 s`, `1.2 MB`) — enregistrement complet du cas d'usage : transport TIAGo Stock → Poste A, assemblage HC10DT, transfert Montrac + pont inter-cellules, conditionnement Poste B HC10, détection défaut ZED 2 (`NON_CONFORMING`), replanification dynamique PlanSys2/POPF, reprise de précision Stäubli TX2, re-contrôle `CONFORMING`, expédition TIAGo, test opérateur collaboratif ISO/TS 15066 et arrêt d'urgence global fail-closed.
+- Reproduire la capture vidéo : `python3 scripts/record_e2e_video.py`
+
+---
+
 ## Installation & Lancement rapide
 
 ```bash
