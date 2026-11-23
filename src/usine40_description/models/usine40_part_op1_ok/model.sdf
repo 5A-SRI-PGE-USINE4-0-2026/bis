@@ -1,0 +1,43 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="usine40_part_op1_ok">
+    <static>false</static>
+    <link name="part_op1_ok_link">
+      <kinematic>true</kinematic>
+      <gravity>false</gravity>
+      <inertial>
+        <mass>0.25</mass>
+        <inertia>
+          <ixx>0.001</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>0.001</iyy><iyz>0</iyz><izz>0.001</izz>
+        </inertia>
+      </inertial>
+      <visual name="part_op1_base">
+        <pose>0 0 -0.010 0 0 0</pose>
+        <geometry><box><size>0.12 0.08 0.055</size></box></geometry>
+        <material>
+          <ambient>0.10 0.78 0.75 1</ambient>
+          <diffuse>0.10 0.78 0.75 1</diffuse>
+          <specular>0.30 0.50 0.50 1</specular>
+        </material>
+      </visual>
+      <visual name="part_op1_cap">
+        <pose>0 0 0.0275 0 0 0</pose>
+        <geometry><box><size>0.078 0.052 0.020</size></box></geometry>
+        <material>
+          <ambient>0.12 0.85 0.82 1</ambient>
+          <diffuse>0.12 0.85 0.82 1</diffuse>
+          <specular>0.35 0.55 0.55 1</specular>
+        </material>
+      </visual>
+      <collision name="part_op1_ok_collision">
+        <geometry><box><size>0.12 0.08 0.075</size></box></geometry>
+        <surface>
+          <contact>
+            <collide_bitmask>0x0000</collide_bitmask>
+          </contact>
+        </surface>
+      </collision>
+    </link>
+  </model>
+</sdf>

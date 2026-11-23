@@ -1,0 +1,12 @@
+builtin_interfaces/Time stamp
+bool estop_active
+bool cell_ready
+bool human_in_collab_zone
+float32 human_distance_m
+float32 tiago_speed_scale
+bool poste_a_interlock_clear
+bool poste_b_interlock_clear
+bool staubli_interlock_clear
+bool montrac_interlock_clear
+string active_veto_reason
+string[] active_locks

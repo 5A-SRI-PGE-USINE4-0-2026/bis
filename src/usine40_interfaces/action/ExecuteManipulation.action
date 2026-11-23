@@ -1,0 +1,11 @@
+string station_id
+string operation
+string part_id
+float32 speed_scale
+---
+bool success
+string message
+float32 duration_sec
+---
+string phase
+float32 progress

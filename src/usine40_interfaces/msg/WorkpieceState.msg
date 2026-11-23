@@ -1,0 +1,10 @@
+builtin_interfaces/Time stamp
+string part_id
+string batch_id
+string stage
+string holder
+string quality_status
+bool simulated_defect
+string defect_type
+uint32 rework_count
+geometry_msgs/Pose pose

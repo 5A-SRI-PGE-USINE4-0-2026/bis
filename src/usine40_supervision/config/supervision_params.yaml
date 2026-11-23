@@ -1,0 +1,88 @@
+# UPSSITECH SRI Usine 4.0 Collaborative (MFJA Room 315)
+# Authoritative parameter configuration for usine40_supervision nodes.
+# All world coordinates are expressed in the Gazebo world frame (meters, radians).
+
+/**:
+  ros__parameters:
+    world_name: usine40_room315
+
+cell_safety_supervisor_node:
+  ros__parameters:
+    world_name: usine40_room315
+    status_publish_rate_hz: 5.0
+    human_slow_radius_m: 2.2
+    human_stop_radius_m: 1.1
+    human_slow_speed_scale: 0.35
+    human_entity_name: usine40_human_operator
+    human_parked_pose: [-12.80, 2.00, 0.0, -1.5708]
+    human_collab_pose: [-12.80, -1.60, 0.0, -1.5708]
+    tiago_initial_pose: [-12.80, -1.20, 0.0, -1.5708]
+    rail_estop_topic: /room_315/rail_safety/emergency_stop
+    tiago_cmd_vel_topic: /tiago1/cmd_vel
+    tiago_world_pose_topic: /usine40/tiago/world_pose
+    stations_status_topic: /usine40/stations/status
+    set_pose_timeout_sec: 1.0
+
+workpiece_twin_manager_node:
+  ros__parameters:
+    world_name: usine40_room315
+    update_rate_hz: 10.0
+    hidden_z: -5.0
+    defect_yaw_offset_rad: 0.45
+    tiago_carry_offset: [0.38, 0.0, 0.88]
+    shuttle_z_offset: 0.06
+    bridge_z_offset: 0.06
+    variant_raw_model: usine40_part_raw
+    variant_op1_ok_model: usine40_part_op1_ok
+    variant_ok_model: usine40_part_ok
+    variant_defect_model: usine40_part_defect
+    # Static world anchors [x, y, z, yaw] matching INTERFACE_CONTRACT.md
+    anchors.stock: [-9.00, -0.80, 0.76, 0.0]
+    anchors.expedition: [-16.60, -0.80, 0.76, 0.0]
+    anchors.poste_a_in: [-10.45, -2.55, 0.66, 0.0]
+    anchors.poste_a_fixture: [-10.85, -2.95, 0.66, 0.0]
+    anchors.poste_a_ee: [-10.60, -3.10, 1.05, 0.0]
+    anchors.left_slot_1: [-10.3201, -3.8648, 0.8993, 3.1404]
+    anchors.left_slot_3: [-10.6102, -5.5426, 0.8993, 0.0]
+    anchors.bridge_default: [-12.785, -4.515, 0.8993, 0.0]
+    anchors.right_slot_1: [-14.9498, -3.8561, 0.8993, 3.1398]
+    anchors.right_slot_3: [-15.2399, -5.5358, 0.8993, -0.0011]
+    anchors.poste_b_fixture: [-14.75, -2.95, 0.66, 0.0]
+    anchors.poste_b_out: [-15.10, -2.55, 0.66, 0.0]
+    anchors.poste_b_ee: [-14.95, -3.10, 1.05, 0.0]
+    anchors.staubli_fixture: [-14.85, -5.90, 1.04, 0.0]
+    anchors.staubli_ee: [-15.05, -5.80, 1.25, 0.0]
+    anchors.scrap_bin: [-16.20, -2.55, 0.66, 0.0]
+    # Subscribed tracking topics
+    tiago_world_pose_topic: /usine40/tiago/world_pose
+    left_shuttle_state_topic: /room_315/rails/left/shuttles/state
+    right_shuttle_state_topic: /room_315/rails/right/shuttles/state
+    montrac_bridge_pose_topic: /usine40/montrac/bridge_pose
+
+production_orchestrator_node:
+  ros__parameters:
+    world_name: usine40_room315
+    ideal_cycle_time_sec: 45.0
+    kpi_publish_rate_hz: 2.0
+    pddl_domain_path: ""
+    popf_binary_path: ""
+    popf_timeout_sec: 8.0
+    montrac_speed_mps: 0.85
+    manipulation_speed_scale: 2.0
+    camera_settle_sec: 2.5
+    action_server_wait_timeout_sec: 15.0
+    action_goal_timeout_sec: 360.0
+    service_call_timeout_sec: 15.0
+    safety_retry_timeout_sec: 60.0
+    poll_interval_sec: 0.25
+    max_batch_quantity: 20
+
+nl_planner_gateway_node:
+  ros__parameters:
+    world_name: usine40_room315
+    pddl_domain_path: ""
+    popf_binary_path: ""
+    popf_timeout_sec: 8.0
+    safety_service_timeout_sec: 5.0
+    order_service_timeout_sec: 5.0
+    max_batch_quantity: 20

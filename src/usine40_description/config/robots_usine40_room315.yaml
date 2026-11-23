@@ -1,0 +1,44 @@
+# Full Usine 4.0 Collaborative robot configuration for MFJA Room 315.
+# Schema matches mfja_robot_control_config/config/robots_room_315_only.yaml.
+robots:
+  - name: kuka1
+    model: kuka_kr6r900sixx
+    x_pose: -10.6366
+    y_pose: -6.0
+    z_pose: 1.0
+    yaw: 3.14
+    enabled: true
+
+  - name: staubli1
+    model: staubli_tx2_60l
+    x_pose: -15.1622
+    y_pose: -6.0
+    z_pose: 1.0
+    yaw: 1.57
+    enabled: true
+
+  - name: yaskawa_hc10_1
+    model: yaskawa_hc10
+    x_pose: -15.1622
+    y_pose: -3.0
+    z_pose: 0.62
+    yaw: 1.57
+    enabled: true
+
+  - name: yaskawa_hc10dt_1
+    model: yaskawa_hc10dt
+    x_pose: -10.4366
+    y_pose: -3.0
+    z_pose: 0.62
+    yaw: 1.57
+    enabled: true
+
+  # TIAGo mobile manipulator positioned inside Room 315 north logistics corridor
+  # facing the collaborative workcell (Poste A / Poste B).
+  - name: tiago1
+    model: tiago_with_arm
+    x_pose: -12.80
+    y_pose: -1.20
+    z_pose: 0.0
+    yaw: -1.5708
+    enabled: true

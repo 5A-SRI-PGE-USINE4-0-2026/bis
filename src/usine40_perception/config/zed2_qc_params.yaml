@@ -1,0 +1,109 @@
+# Usine 4.0 Collaborative (MFJA Room 315) — ZED 2 Visual Quality Control Parameters
+# All thresholds, HSV ranges, ROI crops, depth bounds, camera geometry, and ROS 2 topics
+# are parameterized here (zero hardcoded paths, IPs, or magic numbers in code).
+
+zed2_inspection_node:
+  ros__parameters:
+    # Node runtime behavior
+    allow_synthetic_fallback: true
+    live_frame_timeout_sec: 12.0
+    publish_rate_hz: 5.0
+    default_poste_a_phase: "pre_op1"
+    default_poste_b_phase: "op2_qc"
+
+    # ROS 2 topic & service names (aligned with INTERFACE_CONTRACT.md)
+    topics:
+      poste_a_rgb: "/usine40/zed2_poste_a/rgb/image_raw"
+      poste_a_depth: "/usine40/zed2_poste_a/depth/image_raw"
+      poste_b_rgb: "/usine40/zed2_poste_b/rgb/image_raw"
+      poste_b_depth: "/usine40/zed2_poste_b/depth/image_raw"
+      workpiece_active_state: "/usine40/workpieces/active_state"
+      poste_a_annotated: "/usine40/perception/poste_a/annotated_image"
+      poste_b_annotated: "/usine40/perception/poste_b/annotated_image"
+      poste_a_result: "/usine40/perception/poste_a/result"
+      poste_b_result: "/usine40/perception/poste_b/result"
+      station_status: "/usine40/stations/status"
+    services:
+      inspect: "/usine40/perception/inspect"
+
+    # Pure-Python Vision QC Configuration (loaded by Zed2QcConfig.from_yaml)
+    vision_qc:
+      # OpenCV HSV color ranges: H in [0, 179], S in [0, 255], V in [0, 255]
+      # Calibrated to INTERFACE_CONTRACT.md Section 2 workpiece visual variants:
+      #   raw_blue   : RGB [0.15, 0.45, 0.90] -> H ~ 108
+      #   op1_teal   : RGB [0.10, 0.78, 0.75] -> H ~ 89
+      #   ok_green   : RGB [0.12, 0.88, 0.22] -> H ~ 64
+      #   defect_red : RGB [0.95, 0.12, 0.12] -> H ~ 0 (wraps 0..12 & 165..179)
+      hsv_ranges:
+        raw_blue:
+          - lower: [98, 70, 45]
+            upper: [132, 255, 255]
+        op1_teal:
+          - lower: [78, 65, 45]
+            upper: [97, 255, 255]
+        ok_green:
+          - lower: [38, 65, 45]
+            upper: [77, 255, 255]
+        defect_red:
+          - lower: [0, 70, 45]
+            upper: [12, 255, 255]
+          - lower: [165, 70, 45]
+            upper: [179, 255, 255]
+
+      # Morphological filtering & contour detection thresholds
+      morph_kernel_size: 5
+      min_contour_area_px: 400
+      min_part_area_ratio: 0.004
+      max_part_area_ratio: 0.65
+
+      # Color ratio decision thresholds (fraction of detected workpiece mask pixels)
+      defect_red_ratio_threshold: 0.15
+      ok_green_ratio_threshold: 0.50
+      expected_color_ratio_threshold: 0.45
+
+      # Orientation tolerance (degrees)
+      # alignment_symmetry_deg: 90.0 handles top-down cameras at yaw=0 or yaw=+/-pi/2
+      # while rejecting rotated defects (e.g. +0.45 rad = +25.8 deg).
+      max_orientation_deg: 12.0
+      alignment_symmetry_deg: 90.0
+
+      # Depth plane & workpiece elevation checks (meters)
+      # ZED 2 cameras mounted at z=1.75 m over table top z~0.62 m -> nominal_table_depth_m = 1.13 m.
+      # Workpiece height is 0.060 m (raw) to 0.080 m (op2/rework).
+      min_valid_depth_m: 0.05
+      max_valid_depth_m: 3.50
+      nominal_table_depth_m: 1.13
+      min_part_elevation_m: 0.025
+      max_part_elevation_m: 0.160
+      max_robot_filter_elevation_m: 0.280
+      min_part_depth_pixels: 30
+      min_table_depth_pixels: 100
+      depth_mask_erode_px: 5
+      depth_bg_dilate_px: 15
+
+      # Synthetic ZED 2 renderer dimensions (used ONLY on explicit headless fallback)
+      synthetic_width: 640
+      synthetic_height: 480
+      synthetic_defect_angle_deg: 25.8
+
+      # Per-station ROI (normalized [x_min, y_min, x_max, y_max] in [0, 1]),
+      # camera pose in world frame (m), optical frame id, and fixture anchor (m).
+      stations:
+        poste_a:
+          status_station_id: "zed2_a"
+          optical_frame_id: "zed2_poste_a_optical_frame"
+          roi_norm: [0.10, 0.10, 0.90, 0.90]
+          camera_pose_world: [-10.65, -2.95, 1.75]
+          fixture_world_pose: [-10.85, -2.95, 0.66]
+          hfov_rad: 1.15
+          nominal_orientation_deg: 0.0
+          proximity_radius_m: 0.60
+        poste_b:
+          status_station_id: "zed2_b"
+          optical_frame_id: "zed2_poste_b_optical_frame"
+          roi_norm: [0.10, 0.10, 0.90, 0.90]
+          camera_pose_world: [-14.85, -2.95, 1.75]
+          fixture_world_pose: [-14.75, -2.95, 0.66]
+          hfov_rad: 1.15
+          nominal_orientation_deg: 0.0
+          proximity_radius_m: 0.60

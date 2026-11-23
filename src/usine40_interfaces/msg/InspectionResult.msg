@@ -1,0 +1,14 @@
+builtin_interfaces/Time stamp
+string station_id
+string inspection_phase
+string part_id
+bool part_detected
+bool orientation_ok
+bool conforming
+string defect_type
+float32 confidence
+float32 orientation_deg
+float32 red_ratio
+float32 green_ratio
+geometry_msgs/Point estimated_position
+string summary

@@ -1,0 +1,119 @@
+# Usine 4.0 Collaborative — ROS 1 Noetic (ros_yaskawa_hc10 / MotoROS) <-> ROS 2 Jazzy Bridge Mapping
+#
+# This file parameterizes both:
+#   1. The simulated Gazebo parity adapter (`yaskawa_ros1_bridge_adapter`), which exposes exact
+#      `ros_yaskawa_hc10` namespaces `/yaskawa_LEFT` and `/yaskawa_RIGHT` backed by Gazebo Harmonic.
+#   2. The real-hardware `ros1_bridge` topic/service/action mappings connecting ROS 2 Jazzy to the
+#      physical YRC1000 MotoROS controllers running ROS 1 Noetic (`ros_yaskawa_hc10`).
+#
+# All controller IP addresses are parameterized here (override via deployment YAML / ROS params);
+# ZERO IP addresses are hardcoded in Python source code.
+
+schema_version: 1
+
+adapter_defaults:
+  auto_enable: false
+  start_position_tolerance_rad: 0.05
+  joint_state_stale_sec: 2.0
+  trajectory_rate_hz: 50.0
+  goal_tolerance_rad: 0.03
+  joint_names:
+    - joint_1_s
+    - joint_2_l
+    - joint_3_u
+    - joint_4_r
+    - joint_5_b
+    - joint_6_t
+  joint_limits:
+    - [-3.14159265359, 3.14159265359]
+    - [-3.14159265359, 3.14159265359]
+    - [-0.08726646260, 6.19591884458]
+    - [-3.14159265359, 3.14159265359]
+    - [-3.14159265359, 3.14159265359]
+    - [-3.14159265359, 3.14159265359]
+  velocity_limits:
+    - 2.26892802759
+    - 2.26892802759
+    - 3.14159265359
+    - 3.14159265359
+    - 4.36332312999
+    - 4.36332312999
+
+robots:
+  yaskawa_LEFT:
+    station_id: poste_a
+    model: yaskawa_hc10dt
+    gz_robot_name: yaskawa_hc10dt_1
+    ros1_namespace: /yaskawa_LEFT
+    real_hardware:
+      robot_ip: "10.100.12.134"
+      controller: yrc1000
+      left_robot: true
+      ros1_launch: "roslaunch motoman_hc10_moveit_config moveit_planning_execution.launch sim:=false left_robot:=true robot_ip:=10.100.12.134 controller:=yrc1000"
+  yaskawa_RIGHT:
+    station_id: poste_b
+    model: yaskawa_hc10
+    gz_robot_name: yaskawa_hc10_1
+    ros1_namespace: /yaskawa_RIGHT
+    real_hardware:
+      robot_ip: "10.100.12.133"
+      controller: yrc1000
+      left_robot: false
+      ros1_launch: "roslaunch motoman_hc10_moveit_config moveit_planning_execution.launch sim:=false left_robot:=false robot_ip:=10.100.12.133 controller:=yrc1000"
+
+# Standard ROS 2 `ros1_bridge` parameter_bridge configuration
+topics:
+  # Left robot (HC10DT / Poste A)
+  - topic: /yaskawa_LEFT/joint_states
+    type: sensor_msgs/msg/JointState
+    ros1_type: sensor_msgs/JointState
+    queue_size: 10
+    direction: ros1_to_ros2
+  - topic: /yaskawa_LEFT/joint_path_command
+    type: trajectory_msgs/msg/JointTrajectory
+    ros1_type: trajectory_msgs/JointTrajectory
+    queue_size: 10
+    direction: ros2_to_ros1
+  # Right robot (HC10 / Poste B)
+  - topic: /yaskawa_RIGHT/joint_states
+    type: sensor_msgs/msg/JointState
+    ros1_type: sensor_msgs/JointState
+    queue_size: 10
+    direction: ros1_to_ros2
+  - topic: /yaskawa_RIGHT/joint_path_command
+    type: trajectory_msgs/msg/JointTrajectory
+    ros1_type: trajectory_msgs/JointTrajectory
+    queue_size: 10
+    direction: ros2_to_ros1
+
+services_2_to_1:
+  # ROS 2 clients call ROS 1 MotoROS hardware control services
+  - service: /yaskawa_LEFT/robot_enable
+    type: std_srvs/srv/Trigger
+    ros1_type: std_srvs/Trigger
+  - service: /yaskawa_LEFT/robot_disable
+    type: std_srvs/srv/Trigger
+    ros1_type: std_srvs/Trigger
+  - service: /yaskawa_LEFT/stop_motion
+    type: std_srvs/srv/Trigger
+    ros1_type: std_srvs/Trigger
+  - service: /yaskawa_RIGHT/robot_enable
+    type: std_srvs/srv/Trigger
+    ros1_type: std_srvs/Trigger
+  - service: /yaskawa_RIGHT/robot_disable
+    type: std_srvs/srv/Trigger
+    ros1_type: std_srvs/Trigger
+  - service: /yaskawa_RIGHT/stop_motion
+    type: std_srvs/srv/Trigger
+    ros1_type: std_srvs/Trigger
+
+actions:
+  # Action bridge mapping for MoveIt2 / MotoROS FollowJointTrajectory servers
+  - action: /yaskawa_LEFT/joint_trajectory_action
+    type: control_msgs/action/FollowJointTrajectory
+    ros1_type: control_msgs/FollowJointTrajectoryAction
+    direction: ros2_to_ros1
+  - action: /yaskawa_RIGHT/joint_trajectory_action
+    type: control_msgs/action/FollowJointTrajectory
+    ros1_type: control_msgs/FollowJointTrajectoryAction
+    direction: ros2_to_ros1

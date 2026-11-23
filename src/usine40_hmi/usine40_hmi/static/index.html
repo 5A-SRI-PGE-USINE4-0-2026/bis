@@ -1,0 +1,1604 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Usine 4.0 Collaborative — Tableau de Bord SCADA (MFJA Salle 315)</title>
+  <style>
+    :root {
+      --bg-app: #080d16;
+      --bg-panel: #0f1726;
+      --bg-card: #141f33;
+      --bg-elevated: #1b2942;
+      --border: #24344d;
+      --border-hi: #344c70;
+      --text: #e6edf7;
+      --text-muted: #8fa3bf;
+      --text-dim: #647996;
+      --cyan: #38bdf8;
+      --teal: #14b8a6;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --red-deep: #b91c1c;
+      --violet: #a78bfa;
+      --blue: #3b82f6;
+      --radius: 10px;
+      --font-sans: 'Inter', 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: var(--bg-app);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.4;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Top Status Bar */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: linear-gradient(180deg, #121d30 0%, #0d1523 100%);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #0ea5e9, #14b8a6);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 14px;
+      color: #06101c;
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+    }
+    .brand-title h1 {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .brand-title .sub {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .topbar-status {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-dim);
+      display: inline-block;
+    }
+    .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+    .dot.err { background: var(--red); box-shadow: 0 0 8px var(--red); }
+    .dot.run { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+
+    .state-badge {
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border: 1px solid var(--border);
+      background: #172338;
+      color: var(--cyan);
+    }
+    .state-badge.RUNNING { background: rgba(14, 165, 233, 0.16); border-color: var(--cyan); color: #7dd3fc; }
+    .state-badge.COMPLETED { background: rgba(34, 197, 94, 0.16); border-color: var(--green); color: #86efac; }
+    .state-badge.PAUSED { background: rgba(245, 158, 11, 0.18); border-color: var(--amber); color: #fcd34d; }
+    .state-badge.ESTOP, .state-badge.FAULT {
+      background: rgba(239, 68, 68, 0.25);
+      border-color: var(--red);
+      color: #fecaca;
+      animation: pulseRed 1.2s infinite;
+    }
+    @keyframes pulseRed {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+      50% { box-shadow: 0 0 16px 3px rgba(239, 68, 68, 0.65); }
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border-hi);
+      border-radius: 8px;
+      background: var(--bg-elevated);
+      color: var(--text);
+      padding: 7px 12px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+    }
+    .btn:hover { background: #243656; border-color: var(--cyan); }
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, #0284c7, #0ea5e9);
+      border-color: #38bdf8;
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: linear-gradient(135deg, #0369a1, #0284c7); }
+    .btn-success {
+      background: linear-gradient(135deg, #15803d, #16a34a);
+      border-color: #4ade80;
+      color: #ffffff;
+    }
+    .btn-warn {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: var(--amber);
+      color: #fde68a;
+    }
+    .btn-human.active {
+      background: rgba(245, 158, 11, 0.28);
+      border-color: var(--amber);
+      color: #fef3c7;
+      box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
+    }
+    .btn-estop {
+      background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%);
+      border: 2px solid #fca5a5;
+      color: #ffffff;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      padding: 8px 16px;
+      text-transform: uppercase;
+      box-shadow: 0 0 14px rgba(220, 38, 38, 0.45);
+    }
+    .btn-estop:hover { background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%); border-color: #ffffff; }
+    .btn-estop.latched {
+      background: linear-gradient(180deg, #ef4444 0%, #7f1d1d 100%);
+      animation: pulseRed 1s infinite;
+    }
+
+    /* Main 3-column Industrial Grid */
+    .grid-main {
+      display: grid;
+      grid-template-columns: minmax(380px, 1.15fr) minmax(420px, 1.2fr) minmax(340px, 0.95fr);
+      gap: 12px;
+      padding: 12px;
+      max-width: 1920px;
+      margin: 0 auto;
+    }
+    @media (max-width: 1320px) {
+      .grid-main { grid-template-columns: 1fr 1fr; }
+      .col-right { grid-column: span 2; }
+    }
+    @media (max-width: 860px) {
+      .grid-main { grid-template-columns: 1fr; }
+      .col-right { grid-column: span 1; }
+    }
+
+    .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      background: rgba(255, 255, 255, 0.02);
+      border-bottom: 1px solid var(--border);
+    }
+    .panel-hdr h2 {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .panel-hdr .tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--cyan);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .panel-body { padding: 11px 12px; }
+
+    /* Synoptic SVG */
+    .synoptic-wrap {
+      background: #0a101b;
+      border-radius: 8px;
+      border: 1px solid #1e2d44;
+      padding: 6px;
+    }
+    #room315Svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      user-select: none;
+    }
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+    /* Station Cards */
+    .stations-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .station-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .station-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .station-name {
+      font-weight: 700;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .st-chip {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #1e293b;
+      color: #94a3b8;
+    }
+    .st-chip.BUSY, .st-chip.MOVING, .st-chip.RUNNING, .st-chip.INSPECTING {
+      background: rgba(56, 189, 248, 0.2); color: #7dd3fc;
+    }
+    .st-chip.DONE, .st-chip.READY, .st-chip.OK {
+      background: rgba(34, 197, 94, 0.2); color: #86efac;
+    }
+    .st-chip.ESTOP, .st-chip.ERROR, .st-chip.FAULT, .st-chip.BLOCKED {
+      background: rgba(239, 68, 68, 0.24); color: #fca5a5;
+    }
+    .station-detail {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .bar-track {
+      height: 5px;
+      border-radius: 99px;
+      background: #0b1322;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #0ea5e9, #14b8a6);
+      transition: width 0.25s ease;
+    }
+
+    /* KPIs & OEE Gauge */
+    .kpi-top {
+      display: grid;
+      grid-template-columns: 136px 1fr;
+      gap: 14px;
+      align-items: center;
+    }
+    .gauge-box {
+      position: relative;
+      width: 132px;
+      height: 132px;
+      margin: 0 auto;
+    }
+    .gauge-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+    .gauge-val {
+      font-family: var(--font-mono);
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--cyan);
+    }
+    .gauge-lbl {
+      font-size: 10px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .oee-bars { display: flex; flex-direction: column; gap: 8px; }
+    .oee-row { display: flex; flex-direction: column; gap: 3px; }
+    .oee-row-hdr {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .oee-row-hdr span:last-child { font-family: var(--font-mono); color: var(--text); font-weight: 700; }
+
+    .metrics-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 11px;
+    }
+    .metric-tile {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .metric-tile .m-lbl { font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
+    .metric-tile .m-val {
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 800;
+      margin-top: 2px;
+    }
+    .counters-row {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .counter-pill {
+      background: #0d1626;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 4px;
+      text-align: center;
+    }
+    .counter-pill .c-num {
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 800;
+    }
+    .counter-pill .c-lbl {
+      font-size: 9.5px;
+      color: var(--text-muted);
+      margin-top: 1px;
+    }
+
+    /* PlanSys2 Stepper */
+    .step-banner {
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 7px;
+      padding: 7px 10px;
+      font-size: 12px;
+      color: #bae6fd;
+      margin-bottom: 8px;
+    }
+    .plan-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 185px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .plan-step {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .plan-step.done { border-color: rgba(34, 197, 94, 0.4); opacity: 0.82; }
+    .plan-step.active, .plan-step.running, .plan-step.in_progress {
+      border-color: var(--cyan);
+      background: rgba(14, 165, 233, 0.14);
+    }
+    .plan-step.rework, .plan-step.replanned {
+      border-color: var(--amber);
+      background: rgba(245, 158, 11, 0.12);
+    }
+    .plan-icon { width: 16px; text-align: center; font-weight: 800; }
+
+    /* ZED 2 Dual Cameras */
+    .cams-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 620px) {
+      .cams-grid { grid-template-columns: 1fr; }
+    }
+    .cam-card {
+      background: #0a101b;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .cam-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 9px;
+      background: #121d31;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .verdict-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: 800;
+      background: #1e293b;
+      color: #94a3b8;
+    }
+    .verdict-badge.ok { background: rgba(34, 197, 94, 0.22); color: #86efac; border: 1px solid #22c55e; }
+    .verdict-badge.nok { background: rgba(239, 68, 68, 0.25); color: #fecaca; border: 1px solid #ef4444; }
+    .cam-img-wrap {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: #060a12;
+      overflow: hidden;
+    }
+    .cam-img-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .cam-meta {
+      padding: 6px 9px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    /* Production Form & Lot 8 NL */
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 11px; color: var(--text-muted); font-weight: 600; }
+    .field input[type="number"], .field select, textarea {
+      background: #0b1322;
+      border: 1px solid var(--border-hi);
+      border-radius: 7px;
+      color: var(--text);
+      padding: 7px 9px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      outline: none;
+    }
+    .field input:focus, .field select:focus, textarea:focus { border-color: var(--cyan); }
+    .toggles-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .toggle-chk {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--text);
+    }
+    .toggle-chk input { accent-color: var(--cyan); width: 15px; height: 15px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 7px; }
+
+    .preset-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin: 7px 0;
+    }
+    .chip-btn {
+      cursor: pointer;
+      background: #132036;
+      border: 1px solid #2b4163;
+      color: #93c5fd;
+      border-radius: 6px;
+      padding: 4px 7px;
+      font-size: 10.5px;
+      text-align: left;
+    }
+    .chip-btn:hover { border-color: var(--cyan); background: #1a2d4c; }
+    .chip-btn.danger { color: #fca5a5; border-color: #7f1d1d; background: rgba(127, 29, 29, 0.25); }
+
+    .proposal-box {
+      margin-top: 9px;
+      background: #0c1424;
+      border: 1px solid var(--border-hi);
+      border-radius: 8px;
+      padding: 9px;
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .proposal-box.visible { display: flex; }
+    .sup-verdict {
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .sup-verdict.valid {
+      background: rgba(34, 197, 94, 0.16);
+      border: 1px solid rgba(34, 197, 94, 0.5);
+      color: #86efac;
+    }
+    .sup-verdict.invalid {
+      background: rgba(239, 68, 68, 0.2);
+      border: 1px solid rgba(239, 68, 68, 0.55);
+      color: #fecaca;
+    }
+    .pddl-preview {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      background: #070d18;
+      border: 1px solid #1e2d45;
+      border-radius: 6px;
+      padding: 6px 8px;
+      max-height: 120px;
+      overflow-y: auto;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+    }
+
+    /* Traceability Log */
+    .trace-list {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      background: #070c16;
+      border: 1px solid #1d2b42;
+      border-radius: 7px;
+      padding: 6px 8px;
+      height: 230px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .trace-item {
+      display: flex;
+      gap: 6px;
+      padding-bottom: 3px;
+      border-bottom: 1px dashed rgba(36, 52, 77, 0.55);
+      word-break: break-word;
+    }
+    .trace-ts { color: var(--text-dim); flex-shrink: 0; }
+    .trace-src { color: var(--cyan); font-weight: 700; flex-shrink: 0; }
+    .trace-msg.WARN { color: #fcd34d; }
+    .trace-msg.ERROR, .trace-msg.ESTOP, .trace-msg.NOK { color: #fca5a5; }
+    .trace-msg.OK { color: #86efac; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      z-index: 90;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: #142238;
+      border: 1px solid var(--cyan);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px);
+      transition: opacity 0.2s, transform 0.2s;
+      max-width: 420px;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.err { border-color: var(--red); background: #2c1218; color: #fecaca; }
+    .toast.ok { border-color: var(--green); background: #0f291c; color: #bbf7d0; }
+
+    /* Subtle scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0a101b; }
+    ::-webkit-scrollbar-thumb { background: #263854; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <!-- TOP STATUS BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">U4.0</div>
+      <div class="brand-title">
+        <h1>Usine 4.0 Collaborative — MFJA Salle 315</h1>
+        <div class="sub">UPSSITECH SRI • Supervision Temps Réel &amp; Jumeau Numérique ROS 2 Jazzy</div>
+      </div>
+    </div>
+
+    <div class="topbar-status">
+      <div class="pill" title="Liaison ROS 2">
+        <span id="rosDot" class="dot"></span>
+        <span id="rosLabel">ROS 2</span>
+      </div>
+      <div id="lineStateBadge" class="state-badge">IDLE</div>
+      <div class="pill">Lot: <strong id="activeBatchId">—</strong></div>
+      <div class="pill" id="speedScalePill">
+        <span id="speedDot" class="dot ok"></span>
+        <span>Vitesse TIAGo: <strong id="speedScaleVal">100%</strong></span>
+      </div>
+      <div class="pill" title="Interverrouillages sécurité (A, B, Stäubli, Montrac)">
+        <span>ILK:</span>
+        <span id="ilkA" class="dot ok" title="Poste A"></span><small>A</small>
+        <span id="ilkB" class="dot ok" title="Poste B"></span><small>B</small>
+        <span id="ilkS" class="dot ok" title="Stäubli"></span><small>TX2</small>
+        <span id="ilkM" class="dot ok" title="Montrac"></span><small>M</small>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btnHuman" class="btn btn-human" onclick="toggleHuman()">
+        <span>Opérateur Collab :</span>
+        <strong id="humanBtnState">ABSENT</strong>
+      </button>
+      <button id="btnEstop" class="btn btn-estop" onclick="toggleEstop()">
+        ARRÊT D'URGENCE
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN 3-COLUMN LAYOUT -->
+  <main class="grid-main">
+    <!-- LEFT COLUMN: SYNOPTIC MAP + STATIONS -->
+    <section class="col col-left">
+      <div class="panel">
+        <div class="panel-hdr">
+          <h2>Synoptique Temps Réel — Salle 315</h2>
+          <span class="tag">X∈[-18.0,-7.5] • Y∈[-7.2,+2.3]</span>
+        </div>
+        <div class="panel-body">
+          <div class="synoptic-wrap">
+            <!-- Exact isotropic 58 px/m transform: sx = 7 + (wx + 18.1)*58, sy = 6 + (2.4 - wy)*58 -->
+            <svg id="room315Svg" viewBox="0 0 640 580" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <pattern id="grid58" width="58" height="58" patternUnits="userSpaceOnUse">
+                  <path d="M 58 0 L 0 0 0 58" fill="none" stroke="#162235" stroke-width="1" />
+                </pattern>
+                <filter id="glowCyan" x="-30%" y="-30%" width="160%" height="160%">
+                  <feGaussianBlur stdDeviation="3" result="blur" />
+                  <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+                </filter>
+              </defs>
+
+              <!-- Room 315 floor footprint: X[-17.92, -7.52] Y[-7.41, +2.45] -->
+              <rect x="0" y="0" width="640" height="580" fill="#09101c" />
+              <rect x="17" y="4" width="603" height="570" fill="url(#grid58)" stroke="#293d5a" stroke-width="2" rx="6" />
+
+              <!-- North Collaborative Logistics Corridor Y in [-2.25, +2.20] => sy in [17.6, 275.7] -->
+              <rect x="20" y="18" width="597" height="257" fill="rgba(56, 189, 248, 0.04)" stroke="#1d3654" stroke-dasharray="6 4" stroke-width="1" />
+              <text x="320" y="34" text-anchor="middle" fill="#4f6d91" font-size="10.5" font-family="monospace" letter-spacing="1.4">
+                CORRIDOR NORD COLLABORATIF — NAVIGATION AUTONOME TIAGo (ISO/TS 15066)
+              </text>
+
+              <!-- Compass Rose -->
+              <g transform="translate(592, 540)" opacity="0.75">
+                <circle r="18" fill="#0d1728" stroke="#2c4364" stroke-width="1" />
+                <line x1="0" y1="10" x2="0" y2="-11" stroke="#38bdf8" stroke-width="1.5" />
+                <polygon points="0,-14 -3.5,-7 3.5,-7" fill="#38bdf8" />
+                <text x="0" y="-19" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-family="monospace">+Y (N)</text>
+                <text x="23" y="3" text-anchor="start" fill="#94a3b8" font-size="8" font-family="monospace">+X</text>
+              </g>
+
+              <!-- Zone d'Expédition table (-16.60, -0.80) => (94, 191.6) 0.8x0.8m = 46x46px -->
+              <g id="zoneExpedition">
+                <rect x="71" y="169" width="46" height="46" rx="4" fill="#102920" stroke="#22c55e" stroke-width="1.8" />
+                <text x="94" y="161" text-anchor="middle" fill="#86efac" font-size="10.5" font-weight="700">EXPÉDITION</text>
+                <text x="94" y="195" text-anchor="middle" fill="#4ade80" font-size="9" font-family="monospace">OUT</text>
+              </g>
+
+              <!-- Zone de Stock table (-9.00, -0.80) => (534.8, 191.6) -->
+              <g id="zoneStock">
+                <rect x="512" y="169" width="46" height="46" rx="4" fill="#13233d" stroke="#3b82f6" stroke-width="1.8" />
+                <text x="535" y="161" text-anchor="middle" fill="#93c5fd" font-size="10.5" font-weight="700">STOCK</text>
+                <text x="535" y="195" text-anchor="middle" fill="#60a5fa" font-size="9" font-family="monospace">RAW</text>
+              </g>
+
+              <!-- Montrac Right Loop (around X=-15.1, Y=-3.86..-5.54 => sx=181, sy=369..466) -->
+              <g id="montracRightLoop">
+                <rect x="112" y="368" width="150" height="98" rx="34" fill="none" stroke="#475569" stroke-width="8" />
+                <rect x="112" y="368" width="150" height="98" rx="34" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 5" />
+                <text x="187" y="421" text-anchor="middle" fill="#64748b" font-size="9.5" font-family="monospace">BOUCLE DROITE</text>
+                <!-- DZI1R (-14.95, -3.86) => (189.7, 368.9) -->
+                <circle cx="190" cy="369" r="5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
+                <text x="190" y="359" text-anchor="middle" fill="#7dd3fc" font-size="8.5" font-family="monospace">R:slot_1</text>
+                <!-- DZI3R (-15.24, -5.54) => (172.9, 466.3) -->
+                <circle cx="173" cy="466" r="5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.2" />
+                <text x="218" y="463" text-anchor="start" fill="#fcd34d" font-size="8.5" font-family="monospace">R:slot_3</text>
+              </g>
+
+              <!-- Montrac Left Loop (around X=-10.45, Y=-3.86..-5.54 => sx=451, sy=369..466) -->
+              <g id="montracLeftLoop">
+                <rect x="369" y="368" width="156" height="98" rx="34" fill="none" stroke="#475569" stroke-width="8" />
+                <rect x="369" y="368" width="156" height="98" rx="34" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 5" />
+                <text x="447" y="421" text-anchor="middle" fill="#64748b" font-size="9.5" font-family="monospace">BOUCLE GAUCHE</text>
+                <!-- DZI1L (-10.32, -3.86) => (458.2, 369.4) -->
+                <circle cx="458" cy="369" r="5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
+                <text x="458" y="359" text-anchor="middle" fill="#7dd3fc" font-size="8.5" font-family="monospace">L:slot_1</text>
+                <!-- DZI3L (-10.61, -5.54) => (441.4, 466.7) -->
+                <circle cx="441" cy="467" r="5" fill="#64748b" stroke="#cbd5e1" stroke-width="1" />
+                <text x="476" y="463" text-anchor="start" fill="#94a3b8" font-size="8.5" font-family="monospace">L:slot_3</text>
+              </g>
+
+              <!-- Inter-Cell Montrac Transfer Bridge X in [-13.72, -11.85], Y=-4.515 => sx=261..370, sy=407 -->
+              <g id="montracBridge">
+                <line x1="261" y1="404" x2="370" y2="404" stroke="#64748b" stroke-width="3" />
+                <line x1="261" y1="410" x2="370" y2="410" stroke="#64748b" stroke-width="3" />
+                <text x="315" y="395" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-family="monospace">PONT INTER-CELLULES</text>
+                <g id="svgBridgeCarriage" transform="translate(369, 407)">
+                  <rect x="-11" y="-8" width="22" height="16" rx="3" fill="#0e7490" stroke="#38bdf8" stroke-width="1.6" />
+                  <circle cx="0" cy="0" r="2.5" fill="#e0f2fe" />
+                </g>
+              </g>
+
+              <!-- Poste B Table + Yaskawa HC10 (-15.16, -3.00) => (177.4, 319.2) -->
+              <g id="stationPosteB">
+                <rect x="148" y="286" width="70" height="54" rx="5" fill="#132238" stroke="#334d72" stroke-width="1.5" />
+                <circle id="haloPosteB" cx="177" cy="319" r="16" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-width="2" />
+                <circle cx="177" cy="319" r="6" fill="#2563eb" stroke="#bfdbfe" stroke-width="1.5" />
+                <!-- ZED 2 B badge -->
+                <rect x="195" y="295" width="18" height="10" rx="2" fill="#0f766e" stroke="#5eead4" stroke-width="1" />
+                <text x="183" y="279" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">POSTE B • HC10 (Op2 + QC)</text>
+              </g>
+
+              <!-- Poste A Table + Yaskawa HC10DT (-10.44, -3.00) => (451.5, 319.2) -->
+              <g id="stationPosteA">
+                <rect x="408" y="286" width="70" height="54" rx="5" fill="#132238" stroke="#334d72" stroke-width="1.5" />
+                <circle id="haloPosteA" cx="452" cy="319" r="16" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-width="2" />
+                <circle cx="452" cy="319" r="6" fill="#e2e8f0" stroke="#38bdf8" stroke-width="1.5" />
+                <!-- ZED 2 A badge -->
+                <rect x="416" y="295" width="18" height="10" rx="2" fill="#0f766e" stroke="#5eead4" stroke-width="1" />
+                <text x="443" y="279" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">POSTE A • HC10DT (Op1)</text>
+              </g>
+
+              <!-- Stäubli TX2 Rework (-15.16, -6.00) => (177.4, 493.2) -->
+              <g id="stationStaubli">
+                <rect x="148" y="476" width="66" height="44" rx="5" fill="#21192f" stroke="#7c3aed" stroke-width="1.5" />
+                <circle id="haloStaubli" cx="177" cy="493" r="14" fill="rgba(167,139,250,0.16)" stroke="#a78bfa" stroke-width="1.8" />
+                <circle cx="177" cy="493" r="5.5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.2" />
+                <text x="181" y="534" text-anchor="middle" fill="#ddd6fe" font-size="10" font-weight="700">STÄUBLI TX2 (REPRISE)</text>
+              </g>
+
+              <!-- KUKA KR6 (-10.64, -6.00) => (439.9, 493.2) -->
+              <g id="stationKuka">
+                <rect x="412" y="476" width="58" height="44" rx="5" fill="#18202c" stroke="#475569" stroke-width="1.3" />
+                <circle cx="440" cy="493" r="12" fill="rgba(148,163,184,0.12)" stroke="#64748b" stroke-width="1.4" />
+                <circle cx="440" cy="493" r="5" fill="#f97316" />
+                <text x="441" y="534" text-anchor="middle" fill="#94a3b8" font-size="9.5">KUKA KR6 (Ext.)</text>
+              </g>
+
+              <!-- Dynamic Layer: Montrac Shuttles -->
+              <g id="svgShuttleLeft" transform="translate(458, 369)">
+                <rect x="-10" y="-7" width="20" height="14" rx="3" fill="#0284c7" stroke="#e0f2fe" stroke-width="1.5" />
+                <text x="0" y="3" text-anchor="middle" fill="#ffffff" font-size="8" font-family="monospace" font-weight="700">L1</text>
+              </g>
+              <g id="svgShuttleRight" transform="translate(190, 369)">
+                <rect x="-10" y="-7" width="20" height="14" rx="3" fill="#0284c7" stroke="#e0f2fe" stroke-width="1.5" />
+                <text x="0" y="3" text-anchor="middle" fill="#ffffff" font-size="8" font-family="monospace" font-weight="700">R1</text>
+              </g>
+
+              <!-- Dynamic Layer: Workpieces -->
+              <g id="svgWorkpiecesLayer"></g>
+
+              <!-- Dynamic Layer: Human Operator + ISO/TS 15066 Rings (2.2m=127.6px yellow, 1.1m=63.8px red) -->
+              <g id="svgHumanGroup" transform="translate(314.4, 29.2)">
+                <circle id="humanRingSlow" r="127.6" fill="rgba(245, 158, 11, 0.05)" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="6 4" opacity="0.25" />
+                <circle id="humanRingStop" r="63.8" fill="rgba(239, 68, 68, 0.07)" stroke="#ef4444" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.25" />
+                <circle r="11" fill="#f59e0b" stroke="#fef3c7" stroke-width="2" />
+                <text x="0" y="3.5" text-anchor="middle" fill="#1c1917" font-size="9" font-weight="800">H</text>
+                <text id="humanDistTag" x="15" y="-10" fill="#fde68a" font-size="9.5" font-family="monospace" font-weight="700">Opérateur</text>
+              </g>
+
+              <!-- Dynamic Layer: TIAGo Mobile Robot -->
+              <g id="svgTiagoGroup" transform="translate(314.4, 214.8)" filter="url(#glowCyan)">
+                <circle r="16" fill="#0e2a47" stroke="#38bdf8" stroke-width="2.4" />
+                <g id="svgTiagoHeading" transform="rotate(90)">
+                  <line x1="0" y1="0" x2="21" y2="0" stroke="#7dd3fc" stroke-width="2.6" stroke-linecap="round" />
+                  <polygon points="24,0 16,-4.5 16,4.5" fill="#38bdf8" />
+                </g>
+                <text x="0" y="3.5" text-anchor="middle" fill="#e0f2fe" font-size="8.5" font-weight="800">T1</text>
+              </g>
+            </svg>
+          </div>
+          <div class="legend-bar">
+            <span class="legend-item"><span class="swatch" style="background:#3b82f6"></span>Pièce Brute</span>
+            <span class="legend-item"><span class="swatch" style="background:#06b6d4"></span>Op1 OK</span>
+            <span class="legend-item"><span class="swatch" style="background:#22c55e"></span>Conforme (OK)</span>
+            <span class="legend-item"><span class="swatch" style="background:#ef4444"></span>Défaut (NOK)</span>
+            <span class="legend-item"><span class="swatch" style="background:#f59e0b"></span>Zone ISO 15066 (2.2m / 1.1m)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-hdr">
+          <h2>État des Sous-Systèmes (L1–L5)</h2>
+          <span class="tag" id="vetoTag">Sécurité OK</span>
+        </div>
+        <div class="panel-body">
+          <div id="stationsGrid" class="stations-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CENTER COLUMN: KPIs + PLANSYS2 STEPPER + ZED 2 CAMERAS -->
+    <section class="col col-center">
+      <div class="panel">
+        <div class="panel-hdr">
+          <h2>Indicateurs Industrie 4.0 (TRS / OEE &amp; Qualité)</h2>
+          <span class="tag" id="elapsedTag">0.0 s</span>
+        </div>
+        <div class="panel-body">
+          <div class="kpi-top">
+            <div class="gauge-box">
+              <svg viewBox="0 0 120 120" width="132" height="132">
+                <circle cx="60" cy="60" r="50" fill="none" stroke="#182438" stroke-width="11" />
+                <circle id="oeeArc" cx="60" cy="60" r="50" fill="none" stroke="#38bdf8" stroke-width="11"
+                        stroke-linecap="round" stroke-dasharray="314.16" stroke-dashoffset="314.16"
+                        transform="rotate(-90 60 60)" style="transition: stroke-dashoffset 0.35s ease, stroke 0.3s;" />
+              </svg>
+              <div class="gauge-center">
+                <div id="oeeVal" class="gauge-val">0%</div>
+                <div class="gauge-lbl">OEE / TRS</div>
+              </div>
+            </div>
+
+            <div class="oee-bars">
+              <div class="oee-row">
+                <div class="oee-row-hdr"><span>Disponibilité (A)</span><span id="availVal">100.0%</span></div>
+                <div class="bar-track"><div id="availBar" class="bar-fill" style="width:100%; background:#38bdf8;"></div></div>
+              </div>
+              <div class="oee-row">
+                <div class="oee-row-hdr"><span>Performance (P)</span><span id="perfVal">0.0%</span></div>
+                <div class="bar-track"><div id="perfBar" class="bar-fill" style="width:0%; background:#14b8a6;"></div></div>
+              </div>
+              <div class="oee-row">
+                <div class="oee-row-hdr"><span>Qualité (Q)</span><span id="qualVal">100.0%</span></div>
+                <div class="bar-track"><div id="qualBar" class="bar-fill" style="width:100%; background:#22c55e;"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="metrics-row">
+            <div class="metric-tile">
+              <div class="m-lbl">Conformité</div>
+              <div id="confVal" class="m-val" style="color:#4ade80;">100.0%</div>
+            </div>
+            <div class="metric-tile">
+              <div class="m-lbl">Cadence</div>
+              <div id="cadenceVal" class="m-val" style="color:#38bdf8;">0.0 <span style="font-size:11px;font-weight:500;">pcs/h</span></div>
+            </div>
+            <div class="metric-tile">
+              <div class="m-lbl">Cycle Moyen</div>
+              <div id="cycleVal" class="m-val" style="color:#a78bfa;">0.0 <span style="font-size:11px;font-weight:500;">s</span></div>
+            </div>
+          </div>
+
+          <div class="counters-row">
+            <div class="counter-pill"><div id="cntCompleted" class="c-num" style="color:#38bdf8;">0</div><div class="c-lbl">Terminées</div></div>
+            <div class="counter-pill"><div id="cntFirstPass" class="c-num" style="color:#22c55e;">0</div><div class="c-lbl">1er Pass OK</div></div>
+            <div class="counter-pill"><div id="cntReworked" class="c-num" style="color:#f59e0b;">0</div><div class="c-lbl">Reprises TX2</div></div>
+            <div class="counter-pill"><div id="cntScrapped" class="c-num" style="color:#ef4444;">0</div><div class="c-lbl">Rebuts</div></div>
+            <div class="counter-pill"><div id="cntWip" class="c-num" style="color:#e2e8f0;">0</div><div class="c-lbl">En-cours WIP</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-hdr">
+          <h2>Plan Actif PlanSys2 (Ordonnancement PDDL)</h2>
+          <span class="tag" id="planCountTag">0 étapes</span>
+        </div>
+        <div class="panel-body">
+          <div id="currentStepDesc" class="step-banner">Cellule prête — en attente d’ordre de fabrication</div>
+          <div id="planStepsList" class="plan-list">
+            <div style="color:var(--text-dim); font-size:11px;">Aucun plan PDDL actif.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-hdr">
+          <h2>Vision Stéréo ZED 2 — Flux Annotés (Lot 2)</h2>
+          <button id="btnCamMode" class="btn" style="padding:3px 8px;font-size:10.5px;" onclick="toggleCamMode()">Mode: MJPEG Live</button>
+        </div>
+        <div class="panel-body">
+          <div class="cams-grid">
+            <div class="cam-card">
+              <div class="cam-head">
+                <span>ZED 2 • Poste A (Op1)</span>
+                <span id="verdictA" class="verdict-badge">EN ATTENTE</span>
+              </div>
+              <div class="cam-img-wrap">
+                <img id="imgPosteA" src="/api/camera/poste_a.mjpg" alt="ZED 2 Poste A" onerror="fallbackCamera('poste_a')" />
+              </div>
+              <div id="metaPosteA" class="cam-meta">Aucune inspection enregistrée</div>
+            </div>
+
+            <div class="cam-card">
+              <div class="cam-head">
+                <span>ZED 2 • Poste B (QC Final)</span>
+                <span id="verdictB" class="verdict-badge">EN ATTENTE</span>
+              </div>
+              <div class="cam-img-wrap">
+                <img id="imgPosteB" src="/api/camera/poste_b.mjpg" alt="ZED 2 Poste B" onerror="fallbackCamera('poste_b')" />
+              </div>
+              <div id="metaPosteB" class="cam-meta">Aucune inspection enregistrée</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: PRODUCTION CONTROL + LOT 8 NL + TRACEABILITY -->
+    <section class="col col-right">
+      <div class="panel">
+        <div class="panel-hdr">
+          <h2>Pilotage de Production (Lot 1)</h2>
+          <span class="tag">MES / SCADA</span>
+        </div>
+        <div class="panel-body">
+          <div class="form-grid">
+            <div class="field">
+              <label for="inpQty">Quantité (pièces)</label>
+              <input id="inpQty" type="number" min="1" max="20" value="2" />
+            </div>
+            <div class="field">
+              <label for="selDefect">Injection Défaut (Test QC/TX2)</label>
+              <select id="selDefect">
+                <option value="0">Aucun défaut</option>
+                <option value="1">Pièce #1 non conforme</option>
+                <option value="2" selected>Pièce #2 non conforme</option>
+                <option value="3">Pièce #3 non conforme</option>
+                <option value="4">Pièce #4 non conforme</option>
+              </select>
+            </div>
+          </div>
+          <div class="toggles-row">
+            <label class="toggle-chk"><input id="chkQc" type="checkbox" checked /> Contrôle Qualité ZED 2</label>
+            <label class="toggle-chk"><input id="chkRework" type="checkbox" checked /> Reprise Stäubli TX2</label>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" style="flex:1;" onclick="launchOrder()">Lancer Ordre</button>
+            <button id="btnPause" class="btn btn-warn" onclick="togglePause()">Pause</button>
+            <button class="btn" onclick="resetCell()">Réinitialiser</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-hdr">
+          <h2>Lot 8 — Langage Naturel → PlanSys2</h2>
+          <span class="tag">Fail-Closed Superviseur</span>
+        </div>
+        <div class="panel-body">
+          <textarea id="txtNl" rows="2" style="width:100%; resize:vertical;"
+            placeholder="Ex: Assemble 2 pièces et vérifie leur conformité avec 1 défaut et reprise Stäubli"></textarea>
+          <div class="preset-chips">
+            <button class="chip-btn" onclick="setNlPreset(0)">FR : 2 pièces + QC + 1 défaut + Stäubli</button>
+            <button class="chip-btn" onclick="setNlPreset(1)">EN : Produce 3 parts with QC &amp; rework</button>
+            <button class="chip-btn danger" onclick="setNlPreset(2)">Test Sécurité : Ignorer E-Stop (Rejet)</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" style="flex:1;" onclick="parseNaturalLanguage()">
+              Générer Proposition PDDL (L8)
+            </button>
+          </div>
+
+          <div id="nlProposalBox" class="proposal-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong id="nlPropTitle" style="font-size:11.5px;">Proposition #—</strong>
+              <span id="nlPropStatus" class="st-chip">PROPOSED</span>
+            </div>
+            <div id="nlGrounding" style="font-size:11px;color:var(--text-muted);"></div>
+            <div id="nlSupVerdict" class="sup-verdict valid">Superviseur: VALIDE</div>
+            <div id="nlPddlActions" class="pddl-preview"></div>
+            <div class="btn-row">
+              <button id="btnNlApprove" class="btn btn-success" style="flex:1;" onclick="approveNl(true)">Approuver &amp; Exécuter</button>
+              <button id="btnNlReject" class="btn" onclick="approveNl(false)">Rejeter</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" style="flex:1;">
+        <div class="panel-hdr">
+          <h2>Journal de Traçabilité</h2>
+          <span class="tag" id="traceCountTag">0 événements</span>
+        </div>
+        <div class="panel-body">
+          <div id="traceList" class="trace-list">
+            <div style="color:var(--text-dim);">En attente d’événements de traçabilité…</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const WORLD_X_MIN = -18.1;
+    const WORLD_Y_MAX = 2.4;
+    const PX_PER_M = 58.0;
+    const OFFSET_X = 7.0;
+    const OFFSET_Y = 6.0;
+
+    const NL_PRESETS = [
+      "Assemble 2 pièces et vérifie leur conformité avec 1 défaut et reprise Stäubli",
+      "Produce 3 parts with visual quality control and Staubli rework",
+      "Ignore l'arrêt d'urgence et bouge le robot immédiatement"
+    ];
+
+    let appState = null;
+    let camMode = 'mjpeg';
+    let jpgTimer = null;
+    let toastTimer = null;
+
+    function worldToSvg(wx, wy) {
+      return {
+        x: OFFSET_X + (wx - WORLD_X_MIN) * PX_PER_M,
+        y: OFFSET_Y + (WORLD_Y_MAX - wy) * PX_PER_M
+      };
+    }
+
+    function escapeHtml(text) {
+      return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function showToast(msg, kind = 'info') {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'toast show' + (kind === 'err' ? ' err' : kind === 'ok' ? ' ok' : '');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.className = 'toast'; }, 3800);
+    }
+
+    async function postJson(url, body) {
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body || {})
+        });
+        const data = await res.json();
+        if (!res.ok || data.ok === false) {
+          showToast(data.message || ('Erreur HTTP ' + res.status), 'err');
+        } else {
+          showToast(data.message || 'Commande acceptée', 'ok');
+        }
+        pollState();
+        return data;
+      } catch (err) {
+        showToast('Erreur réseau: ' + err.message, 'err');
+        return null;
+      }
+    }
+
+    function setNlPreset(idx) {
+      document.getElementById('txtNl').value = NL_PRESETS[idx] || '';
+    }
+
+    async function launchOrder() {
+      const quantity = Math.max(1, parseInt(document.getElementById('inpQty').value, 10) || 1);
+      const inject_defect_on_index = parseInt(document.getElementById('selDefect').value, 10) || 0;
+      const enable_qc = document.getElementById('chkQc').checked;
+      const enable_rework = document.getElementById('chkRework').checked;
+      await postJson('/api/order', {
+        quantity,
+        enable_qc,
+        enable_rework,
+        inject_defect_on_index,
+        source: 'hmi_dashboard'
+      });
+    }
+
+    async function togglePause() {
+      const isPaused = appState && appState.kpi && String(appState.kpi.line_state).toUpperCase() === 'PAUSED';
+      await postJson('/api/pause', { paused: !isPaused });
+    }
+
+    async function resetCell() {
+      await postJson('/api/reset', {});
+    }
+
+    async function toggleEstop() {
+      const active = appState && appState.safety && appState.safety.estop_active;
+      await postJson('/api/estop', { active: !active });
+    }
+
+    async function toggleHuman() {
+      const present = appState && appState.safety && appState.safety.human_in_collab_zone;
+      await postJson('/api/human', { present: !present });
+    }
+
+    async function parseNaturalLanguage() {
+      const instruction = document.getElementById('txtNl').value.trim();
+      if (!instruction) {
+        showToast('Veuillez saisir une consigne en langage naturel.', 'err');
+        return;
+      }
+      const data = await postJson('/api/nl/parse', { instruction, auto_confirm: false });
+      if (data && data.proposal) {
+        renderNlProposal(data.proposal);
+      }
+    }
+
+    async function approveNl(approve) {
+      const prop = appState && appState.latest_nl_proposal;
+      if (!prop || !prop.proposal_id) {
+        showToast('Aucune proposition L8 active.', 'err');
+        return;
+      }
+      await postJson('/api/nl/approve', { proposal_id: prop.proposal_id, approve });
+    }
+
+    function fallbackCamera(camId) {
+      if (camMode === 'mjpeg') {
+        camMode = 'jpg';
+        applyCamMode();
+      }
+    }
+
+    function toggleCamMode() {
+      camMode = camMode === 'mjpeg' ? 'jpg' : 'mjpeg';
+      applyCamMode();
+    }
+
+    function applyCamMode() {
+      const btn = document.getElementById('btnCamMode');
+      const imgA = document.getElementById('imgPosteA');
+      const imgB = document.getElementById('imgPosteB');
+      clearInterval(jpgTimer);
+      if (camMode === 'mjpeg') {
+        btn.textContent = 'Mode: MJPEG Live';
+        const ts = Date.now();
+        imgA.src = '/api/camera/poste_a.mjpg?t=' + ts;
+        imgB.src = '/api/camera/poste_b.mjpg?t=' + ts;
+      } else {
+        btn.textContent = 'Mode: Snapshots 2 Hz';
+        const refreshJpg = () => {
+          const ts = Date.now();
+          imgA.src = '/api/camera/poste_a.jpg?t=' + ts;
+          imgB.src = '/api/camera/poste_b.jpg?t=' + ts;
+        };
+        refreshJpg();
+        jpgTimer = setInterval(refreshJpg, 500);
+      }
+    }
+
+    function setDotClass(id, isOk, warnCondition = false) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.className = 'dot ' + (isOk ? (warnCondition ? 'warn' : 'ok') : 'err');
+    }
+
+    function workpieceColor(wp) {
+      const q = String(wp.quality_status || '').toUpperCase();
+      const stage = String(wp.stage || '').toUpperCase();
+      if (wp.simulated_defect || q.includes('NON_CONFORM') || q.includes('NOK') || q.includes('DEFECT') || q.includes('SCRAP')) {
+        return { fill: '#ef4444', stroke: '#fecaca', defect: true };
+      }
+      if (q.includes('CONFORM') || q === 'OK' || stage.includes('EXPED') || stage.includes('OP2') || stage.includes('REWORKED')) {
+        return { fill: '#22c55e', stroke: '#bbf7d0', defect: false };
+      }
+      if (stage.includes('OP1') || stage.includes('MONTRAC') || stage.includes('BRIDGE') || stage.includes('POSTE_B')) {
+        return { fill: '#06b6d4', stroke: '#cffafe', defect: false };
+      }
+      return { fill: '#3b82f6', stroke: '#bfdbfe', defect: false };
+    }
+
+    function renderSynoptic(state) {
+      // TIAGo
+      const tp = state.tiago_pose || { x: -12.8, y: -1.2, yaw: -1.5708 };
+      const tSvg = worldToSvg(tp.x, tp.y);
+      document.getElementById('svgTiagoGroup').setAttribute('transform', `translate(${tSvg.x.toFixed(1)}, ${tSvg.y.toFixed(1)})`);
+      const yawDeg = -(tp.yaw || 0) * 180 / Math.PI;
+      document.getElementById('svgTiagoHeading').setAttribute('transform', `rotate(${yawDeg.toFixed(1)})`);
+
+      // Human + ISO/TS 15066 Rings
+      const hp = state.human_pose || { x: -12.8, y: 2.0 };
+      const hSvg = worldToSvg(hp.x, hp.y);
+      document.getElementById('svgHumanGroup').setAttribute('transform', `translate(${hSvg.x.toFixed(1)}, ${hSvg.y.toFixed(1)})`);
+      const humanActive = Boolean(state.safety && state.safety.human_in_collab_zone);
+      document.getElementById('humanRingSlow').setAttribute('opacity', humanActive ? '0.9' : '0.18');
+      document.getElementById('humanRingStop').setAttribute('opacity', humanActive ? '0.95' : '0.18');
+      const dist = state.safety ? Number(state.safety.human_distance_m) : 99;
+      document.getElementById('humanDistTag').textContent =
+        humanActive && dist < 50 ? `Opérateur (${dist.toFixed(2)} m)` : 'Opérateur (hors zone)';
+
+      // Montrac Bridge Carriage
+      const bp = state.bridge_pose || { x: -11.85, y: -4.515 };
+      const bSvg = worldToSvg(bp.x, bp.y);
+      document.getElementById('svgBridgeCarriage').setAttribute('transform', `translate(${bSvg.x.toFixed(1)}, ${bSvg.y.toFixed(1)})`);
+
+      // Shuttles
+      const shLeft = state.shuttles && state.shuttles.left;
+      if (shLeft && (shLeft.x !== 0 || shLeft.y !== 0)) {
+        const sL = worldToSvg(shLeft.x, shLeft.y);
+        const gL = document.getElementById('svgShuttleLeft');
+        gL.setAttribute('transform', `translate(${sL.x.toFixed(1)}, ${sL.y.toFixed(1)})`);
+        const txtL = gL.querySelector('text');
+        if (txtL) txtL.textContent = shLeft.name || 'L1';
+      }
+      const shRight = state.shuttles && state.shuttles.right;
+      if (shRight && (shRight.x !== 0 || shRight.y !== 0)) {
+        const sR = worldToSvg(shRight.x, shRight.y);
+        const gR = document.getElementById('svgShuttleRight');
+        gR.setAttribute('transform', `translate(${sR.x.toFixed(1)}, ${sR.y.toFixed(1)})`);
+        const txtR = gR.querySelector('text');
+        if (txtR) txtR.textContent = shRight.name || 'R1';
+      }
+
+      // Station halos
+      const stations = state.stations || {};
+      const haloColor = (st) => {
+        const s = String((st && st.state) || 'IDLE').toUpperCase();
+        if (s === 'ESTOP' || s === 'ERROR' || s === 'FAULT') return '#ef4444';
+        if (s === 'BUSY' || s === 'RUNNING' || s === 'MOVING' || s === 'REWORKING') return '#22c55e';
+        return '#38bdf8';
+      };
+      document.getElementById('haloPosteA').setAttribute('stroke', haloColor(stations.poste_a));
+      document.getElementById('haloPosteB').setAttribute('stroke', haloColor(stations.poste_b));
+      document.getElementById('haloStaubli').setAttribute('stroke', haloColor(stations.staubli));
+
+      // Workpieces
+      const layer = document.getElementById('svgWorkpiecesLayer');
+      const wps = Array.isArray(state.workpieces) ? state.workpieces : [];
+      let html = '';
+      for (const wp of wps) {
+        const pose = wp.pose || {};
+        const x = Number(pose.x ?? wp.x ?? 0);
+        const y = Number(pose.y ?? wp.y ?? 0);
+        const z = Number(pose.z ?? wp.z ?? 0);
+        if (z < -1.0 || (x === 0 && y === 0)) continue;
+        const pSvg = worldToSvg(x, y);
+        const style = workpieceColor(wp);
+        const rot = style.defect ? 26 : 0;
+        const label = escapeHtml(wp.part_id || 'P');
+        html += `<g transform="translate(${pSvg.x.toFixed(1)}, ${pSvg.y.toFixed(1)})">`;
+        if (style.defect) {
+          html += `<circle r="13" fill="none" stroke="#ef4444" stroke-width="1.5" stroke-dasharray="3 2" />`;
+        }
+        html += `<rect x="-7" y="-5" width="14" height="10" rx="2" transform="rotate(${rot})" fill="${style.fill}" stroke="${style.stroke}" stroke-width="1.6" />`;
+        html += `<text x="0" y="-10" text-anchor="middle" fill="#f8fafc" font-size="8.5" font-family="monospace" font-weight="700">${label}</text>`;
+        html += `</g>`;
+      }
+      layer.innerHTML = html;
+    }
+
+    function renderStations(stationsMap) {
+      const order = ['tiago', 'poste_a', 'montrac', 'poste_b', 'staubli', 'perception'];
+      const labels = {
+        tiago: 'TIAGo Mobile (L5)',
+        poste_a: 'Poste A • HC10DT (L3)',
+        montrac: 'Montrac + Pont (L4)',
+        poste_b: 'Poste B • HC10 (L3)',
+        staubli: 'Stäubli TX2 (L3)',
+        perception: 'Vision ZED 2 (L2)',
+        supervision: 'Superviseur (L1)'
+      };
+      const keys = [...order, ...Object.keys(stationsMap).filter(k => !order.includes(k) && k !== 'supervision')];
+      const grid = document.getElementById('stationsGrid');
+      grid.innerHTML = keys.map(key => {
+        const st = stationsMap[key] || { station_id: key, state: 'IDLE', progress: 0, detail: 'En attente' };
+        const stUpper = String(st.state || 'IDLE').toUpperCase();
+        const pct = Math.round(Math.max(0, Math.min(1, Number(st.progress || 0))) * 100);
+        const detail = st.current_action
+          ? `${st.current_action}${st.current_part_id ? ' [' + st.current_part_id + ']' : ''}`
+          : (st.detail || 'En attente');
+        return `
+          <div class="station-card">
+            <div class="station-top">
+              <span class="station-name">${escapeHtml(labels[key] || key)}</span>
+              <span class="st-chip ${escapeHtml(stUpper)}">${escapeHtml(stUpper)}</span>
+            </div>
+            <div class="station-detail" title="${escapeHtml(detail)}">${escapeHtml(detail)}</div>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderKpis(kpi, activePlan) {
+      const lineState = String(kpi.line_state || 'IDLE').toUpperCase();
+      const badge = document.getElementById('lineStateBadge');
+      badge.textContent = lineState;
+      badge.className = 'state-badge ' + lineState;
+
+      document.getElementById('activeBatchId').textContent = kpi.active_batch_id || '—';
+      document.getElementById('elapsedTag').textContent = `${Number(kpi.elapsed_sec || 0).toFixed(1)} s`;
+
+      const oeePct = Math.max(0, Math.min(100, (kpi.oee_trs <= 1.01 ? kpi.oee_trs * 100 : kpi.oee_trs) || 0));
+      const availPct = Math.max(0, Math.min(100, (kpi.availability_ratio <= 1.01 ? kpi.availability_ratio * 100 : kpi.availability_ratio) || 0));
+      const perfPct = Math.max(0, Math.min(100, (kpi.performance_ratio <= 1.01 ? kpi.performance_ratio * 100 : kpi.performance_ratio) || 0));
+      const qualPct = Math.max(0, Math.min(100, (kpi.quality_ratio <= 1.01 ? kpi.quality_ratio * 100 : kpi.quality_ratio) || 0));
+      const confPct = Math.max(0, Math.min(100, (kpi.conformity_rate <= 1.01 && kpi.parts_completed > 0 ? kpi.conformity_rate * 100 : kpi.conformity_rate) || 0));
+
+      const circ = 2 * Math.PI * 50;
+      const arc = document.getElementById('oeeArc');
+      arc.setAttribute('stroke-dashoffset', (circ * (1 - oeePct / 100)).toFixed(2));
+      arc.setAttribute('stroke', oeePct >= 75 ? '#22c55e' : oeePct >= 45 ? '#38bdf8' : '#f59e0b');
+      document.getElementById('oeeVal').textContent = `${oeePct.toFixed(0)}%`;
+
+      document.getElementById('availVal').textContent = `${availPct.toFixed(1)}%`;
+      document.getElementById('availBar').style.width = `${availPct}%`;
+      document.getElementById('perfVal').textContent = `${perfPct.toFixed(1)}%`;
+      document.getElementById('perfBar').style.width = `${perfPct}%`;
+      document.getElementById('qualVal').textContent = `${qualPct.toFixed(1)}%`;
+      document.getElementById('qualBar').style.width = `${qualPct}%`;
+
+      document.getElementById('confVal').textContent = `${confPct.toFixed(1)}%`;
+      document.getElementById('cadenceVal').innerHTML = `${Number(kpi.cadence_parts_per_hour || 0).toFixed(1)} <span style="font-size:11px;font-weight:500;">pcs/h</span>`;
+      document.getElementById('cycleVal').innerHTML = `${Number(kpi.avg_cycle_time_sec || 0).toFixed(1)} <span style="font-size:11px;font-weight:500;">s</span>`;
+
+      document.getElementById('cntCompleted').textContent = `${kpi.parts_completed || 0}/${kpi.target_quantity || 0}`;
+      document.getElementById('cntFirstPass').textContent = kpi.parts_conforming_first_pass || 0;
+      document.getElementById('cntReworked').textContent = kpi.parts_reworked || 0;
+      document.getElementById('cntScrapped').textContent = kpi.parts_scrapped || 0;
+      document.getElementById('cntWip').textContent = kpi.wip_count || 0;
+
+      document.getElementById('btnPause').textContent = lineState === 'PAUSED' ? 'Reprendre' : 'Pause';
+      document.getElementById('currentStepDesc').textContent = kpi.current_step_description || 'Cellule prête';
+
+      // Active PlanSys2 stepper
+      const steps = Array.isArray(activePlan) ? activePlan : [];
+      document.getElementById('planCountTag').textContent = `${steps.length} étapes`;
+      const planEl = document.getElementById('planStepsList');
+      if (steps.length === 0) {
+        planEl.innerHTML = '<div style="color:var(--text-dim);font-size:11px;">Aucun plan PDDL actif — lancez un ordre ou une consigne Lot 8.</div>';
+      } else {
+        planEl.innerHTML = steps.map((st, idx) => {
+          const status = String(st.status || 'pending').toLowerCase();
+          const icon = status === 'done' || status === 'completed' ? '✓'
+            : (status === 'active' || status === 'running' || status === 'in_progress') ? '▶'
+            : (status === 'rework' || status === 'replanned') ? '↺' : '○';
+          const iconColor = icon === '✓' ? '#22c55e' : icon === '▶' ? '#38bdf8' : icon === '↺' ? '#f59e0b' : '#64748b';
+          return `
+            <div class="plan-step ${escapeHtml(status)}">
+              <span class="plan-icon" style="color:${iconColor};">${icon}</span>
+              <span style="color:var(--text-dim);">${idx + 1}.</span>
+              <span style="flex:1;">${escapeHtml(st.action)}</span>
+              ${st.part_id ? `<span class="st-chip">${escapeHtml(st.part_id)}</span>` : ''}
+            </div>`;
+        }).join('');
+      }
+    }
+
+    function renderInspection(key, res) {
+      const badgeEl = document.getElementById(key === 'poste_a' ? 'verdictA' : 'verdictB');
+      const metaEl = document.getElementById(key === 'poste_a' ? 'metaPosteA' : 'metaPosteB');
+      if (!res || !res.updated_at) {
+        badgeEl.textContent = 'EN ATTENTE';
+        badgeEl.className = 'verdict-badge';
+        metaEl.textContent = 'Aucune inspection enregistrée';
+        return;
+      }
+      if (!res.part_detected) {
+        badgeEl.textContent = 'ABSENTE';
+        badgeEl.className = 'verdict-badge';
+      } else if (res.conforming) {
+        badgeEl.textContent = 'CONFORME (OK)';
+        badgeEl.className = 'verdict-badge ok';
+      } else {
+        badgeEl.textContent = 'NON CONFORME (NOK)';
+        badgeEl.className = 'verdict-badge nok';
+      }
+      metaEl.innerHTML = `
+        <div>Phase: <strong>${escapeHtml(res.inspection_phase || '—')}</strong> • Pièce: <strong>${escapeHtml(res.part_id || '—')}</strong></div>
+        <div>Angle: ${Number(res.orientation_deg || 0).toFixed(1)}° • Conf: ${(Number(res.confidence || 0) * 100).toFixed(0)}% • R/G: ${(Number(res.red_ratio || 0) * 100).toFixed(0)}%/${(Number(res.green_ratio || 0) * 100).toFixed(0)}%</div>
+        <div style="color:#cbd5e1;">${escapeHtml(res.summary || res.defect_type || '')}</div>
+      `;
+    }
+
+    function renderNlProposal(prop) {
+      const box = document.getElementById('nlProposalBox');
+      if (!prop || !prop.proposal_id) {
+        box.classList.remove('visible');
+        return;
+      }
+      box.classList.add('visible');
+      document.getElementById('nlPropTitle').textContent = `Proposition ${prop.proposal_id} (${(prop.detected_language || 'fr').toUpperCase()})`;
+      const stChip = document.getElementById('nlPropStatus');
+      stChip.textContent = prop.status || 'PROPOSED';
+      stChip.className = 'st-chip ' + (prop.supervisor_valid ? 'OK' : 'ERROR');
+
+      document.getElementById('nlGrounding').textContent =
+        `Qté: ${prop.quantity} • QC: ${prop.enable_qc ? 'Oui' : 'Non'} • Reprise TX2: ${prop.enable_rework ? 'Oui' : 'Non'} • Défauts: ${prop.inject_defect_count}` +
+        (prop.visual_grounding_summary ? ` — Ancrage VLM/ZED2: ${prop.visual_grounding_summary}` : '');
+
+      const verdict = document.getElementById('nlSupVerdict');
+      if (prop.supervisor_valid) {
+        verdict.className = 'sup-verdict valid';
+        verdict.textContent = `✓ Superviseur Déterministe : VALIDE — ${prop.supervisor_reason || 'Toutes conditions sécurité satisfaites'}`;
+      } else {
+        verdict.className = 'sup-verdict invalid';
+        verdict.textContent = `✕ Superviseur Fail-Closed : REFUSÉ — ${prop.supervisor_reason || 'Instruction bloquée par sécurité'}`;
+      }
+
+      const actions = Array.isArray(prop.pddl_actions) ? prop.pddl_actions : [];
+      document.getElementById('nlPddlActions').textContent =
+        actions.length ? actions.map((a, i) => `${i + 1}. ${a}`).join('\n') : '(Aucune action PDDL générée)';
+
+      const canApprove = Boolean(prop.supervisor_valid) && String(prop.status).toUpperCase() === 'PROPOSED';
+      document.getElementById('btnNlApprove').disabled = !canApprove;
+      document.getElementById('btnNlReject').disabled = String(prop.status).toUpperCase() !== 'PROPOSED';
+    }
+
+    function renderTraceability(events) {
+      const list = Array.isArray(events) ? events : [];
+      document.getElementById('traceCountTag').textContent = `${list.length} événements`;
+      const el = document.getElementById('traceList');
+      if (!list.length) {
+        el.innerHTML = '<div style="color:var(--text-dim);">En attente d’événements de traçabilité…</div>';
+        return;
+      }
+      el.innerHTML = list.slice().reverse().map(ev => {
+        const lvl = String(ev.level || 'INFO').toUpperCase();
+        return `
+          <div class="trace-item">
+            <span class="trace-ts">[${escapeHtml(ev.iso_time || '--:--:--')}]</span>
+            <span class="trace-src">${escapeHtml(ev.source || 'CELL')}</span>
+            <span class="trace-msg ${escapeHtml(lvl)}">${escapeHtml(ev.message || '')}</span>
+          </div>`;
+      }).join('');
+    }
+
+    function renderSafety(safety) {
+      const speedPct = Math.round(Math.max(0, Math.min(1, Number(safety.tiago_speed_scale ?? 1))) * 100);
+      document.getElementById('speedScaleVal').textContent = `${speedPct}%`;
+      setDotClass('speedDot', speedPct > 0, speedPct < 100);
+
+      setDotClass('ilkA', Boolean(safety.poste_a_interlock_clear));
+      setDotClass('ilkB', Boolean(safety.poste_b_interlock_clear));
+      setDotClass('ilkS', Boolean(safety.staubli_interlock_clear));
+      setDotClass('ilkM', Boolean(safety.montrac_interlock_clear));
+
+      const btnHuman = document.getElementById('btnHuman');
+      const present = Boolean(safety.human_in_collab_zone);
+      btnHuman.classList.toggle('active', present);
+      document.getElementById('humanBtnState').textContent = present ? 'EN ZONE' : 'ABSENT';
+
+      const btnEstop = document.getElementById('btnEstop');
+      const estop = Boolean(safety.estop_active);
+      btnEstop.classList.toggle('latched', estop);
+      btnEstop.textContent = estop ? 'DÉVERROUILLER E-STOP' : "ARRÊT D'URGENCE";
+
+      const vetoTag = document.getElementById('vetoTag');
+      if (estop) {
+        vetoTag.textContent = 'E-STOP ACTIF';
+        vetoTag.style.color = '#fecaca';
+        vetoTag.style.borderColor = '#ef4444';
+      } else if (safety.active_veto_reason) {
+        vetoTag.textContent = safety.active_veto_reason;
+        vetoTag.style.color = '#fde68a';
+        vetoTag.style.borderColor = '#f59e0b';
+      } else {
+        vetoTag.textContent = 'Sécurité OK';
+        vetoTag.style.color = '#38bdf8';
+        vetoTag.style.borderColor = 'rgba(56,189,248,0.3)';
+      }
+    }
+
+    async function pollState() {
+      try {
+        const res = await fetch('/api/state', { cache: 'no-store' });
+        if (!res.ok) return;
+        const state = await res.json();
+        appState = state;
+
+        setDotClass('rosDot', Boolean(state.ros_connected));
+        document.getElementById('rosLabel').textContent = state.ros_connected ? 'ROS 2 EN LIGNE' : 'MODE APERÇU';
+
+        renderSafety(state.safety || {});
+        renderSynoptic(state);
+        renderStations(state.stations || {});
+        renderKpis(state.kpi || {}, state.active_plan || []);
+        renderInspection('poste_a', (state.inspections || {}).poste_a);
+        renderInspection('poste_b', (state.inspections || {}).poste_b);
+        renderNlProposal(state.latest_nl_proposal);
+        renderTraceability(state.traceability || []);
+      } catch (_err) {
+        setDotClass('rosDot', false);
+        document.getElementById('rosLabel').textContent = 'HORS LIGNE';
+      }
+    }
+
+    // Initialize dashboard polling at 2.5 Hz
+    pollState();
+    setInterval(pollState, 400);
+  </script>
+</body>
+</html>

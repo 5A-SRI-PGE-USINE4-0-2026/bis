@@ -1,0 +1,10 @@
+string batch_id
+uint32 quantity
+bool enable_qc
+bool enable_rework
+uint32 inject_defect_on_index
+string source
+---
+bool accepted
+string message
+string batch_id

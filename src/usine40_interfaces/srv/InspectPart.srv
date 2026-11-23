@@ -1,0 +1,6 @@
+string station_id
+string inspection_phase
+string part_id
+---
+bool success
+usine40_interfaces/InspectionResult result

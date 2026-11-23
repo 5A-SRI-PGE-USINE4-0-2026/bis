@@ -1,0 +1,13 @@
+builtin_interfaces/Time stamp
+string proposal_id
+string raw_instruction
+string detected_language
+uint32 quantity
+bool enable_qc
+bool enable_rework
+uint32 inject_defect_count
+string visual_grounding_summary
+string[] pddl_actions
+bool supervisor_valid
+string supervisor_reason
+string status

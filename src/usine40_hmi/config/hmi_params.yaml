@@ -1,0 +1,9 @@
+usine40_hmi_server:
+  ros__parameters:
+    host: "0.0.0.0"
+    port: 8080
+    jpeg_quality: 80
+    mjpeg_fps: 10.0
+    traceability_max_events: 100
+    service_timeout_sec: 5.0
+    static_dir: ""

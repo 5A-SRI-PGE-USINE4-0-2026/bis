@@ -1,0 +1,9 @@
+string requester
+string action_type
+string target_zone
+string part_id
+string payload_json
+---
+bool authorized
+string reason
+string token_id

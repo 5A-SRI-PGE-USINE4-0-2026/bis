@@ -1,0 +1,851 @@
+#!/usr/bin/env python3
+"""ROS 2 Jazzy manipulation action server node for Usine 4.0 Collaborative (Lot 3).
+
+Supports running either a single station (`poste_a`, `poste_b`, or `staubli`) or
+all three stations concurrently (`station_id:=all`) under one MultiThreadedExecutor.
+
+Exposed action servers (`usine40_interfaces/action/ExecuteManipulation`):
+  - /usine40/manipulation/poste_a/execute   (yaskawa_hc10dt_1)
+  - /usine40/manipulation/poste_b/execute   (yaskawa_hc10_1)
+  - /usine40/manipulation/staubli/execute   (staubli1)
+
+Consumed / published interfaces:
+  - /<robot>/joint_states              (sensor_msgs/msg/JointState)
+  - /<robot>/joint_trajectory          (trajectory_msgs/msg/JointTrajectory)
+  - /<robot>/gripper/position_command  (std_msgs/msg/Float64)
+  - /usine40/safety/authorize          (usine40_interfaces/srv/AuthorizeAction) [fail-closed]
+  - /usine40/safety/status             (usine40_interfaces/msg/SafetyStatus)
+  - /usine40/workpieces/manage         (usine40_interfaces/srv/AttachWorkpiece)
+  - /usine40/stations/status           (usine40_interfaces/msg/StationStatus)
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import json
+import threading
+import time
+from typing import Any, Sequence
+
+import rclpy
+from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.node import Node
+from sensor_msgs.msg import JointState
+from std_msgs.msg import Float64
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+from usine40_interfaces.action import ExecuteManipulation
+from usine40_interfaces.msg import SafetyStatus, StationStatus
+from usine40_interfaces.srv import AttachWorkpiece, AuthorizeAction
+
+from usine40_manipulation.trajectory_utils import (
+    OperationStep,
+    StationConfig,
+    TrajectoryPoint,
+    WorkpieceAction,
+    generate_min_jerk_trajectory,
+    load_station_trajectories,
+    min_duration_for_velocity_limits,
+    reorder_joint_vector,
+    seconds_to_sec_nanosec,
+    validate_station_config,
+    validate_trajectory_limits,
+)
+
+
+@dataclass
+class StationRuntime:
+    """Mutable per-station ROS interfaces and execution state."""
+
+    config: StationConfig
+    traj_pub: Any
+    gripper_pub: Any
+    joint_state_sub: Any
+    action_server: Any
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    state: str = 'IDLE'
+    current_action: str = ''
+    current_part_id: str = ''
+    progress: float = 0.0
+    detail: str = 'Ready'
+    latest_positions: tuple[float, ...] | None = None
+    last_commanded_positions: tuple[float, ...] | None = None
+    active_motion: bool = False
+
+
+class ManipulationStationNode(Node):
+    """Unified or per-station ROS 2 manipulation action server node."""
+
+    def __init__(self) -> None:
+        super().__init__('usine40_manipulation_station')
+
+        self.declare_parameter('station_id', 'all')
+        self.declare_parameter('trajectories_config', '')
+        self.declare_parameter('trajectory_rate_hz', 50.0)
+        self.declare_parameter('default_speed_scale', 1.0)
+        self.declare_parameter('require_safety_authorization', True)
+        self.declare_parameter('require_joint_state_feedback', True)
+        self.declare_parameter('strict_workpiece_twin', False)
+        self.declare_parameter('safety_authorize_timeout_sec', 3.0)
+        self.declare_parameter('workpiece_service_timeout_sec', 2.0)
+        self.declare_parameter('joint_state_timeout_sec', 2.0)
+        self.declare_parameter('status_publish_rate_hz', 2.0)
+        self.declare_parameter('gripper_publish_repeats', 3)
+        self.declare_parameter('safety_authorize_service', '/usine40/safety/authorize')
+        self.declare_parameter('safety_status_topic', '/usine40/safety/status')
+        self.declare_parameter('workpiece_manage_service', '/usine40/workpieces/manage')
+        self.declare_parameter('station_status_topic', '/usine40/stations/status')
+
+        requested_station = str(self.get_parameter('station_id').value).strip()
+        config_path = str(self.get_parameter('trajectories_config').value).strip()
+
+        self._trajectory_rate_hz = float(self.get_parameter('trajectory_rate_hz').value)
+        self._default_speed_scale = float(self.get_parameter('default_speed_scale').value)
+        self._require_safety_auth = bool(
+            self.get_parameter('require_safety_authorization').value
+        )
+        self._require_joint_feedback = bool(
+            self.get_parameter('require_joint_state_feedback').value
+        )
+        self._strict_workpiece_twin = bool(
+            self.get_parameter('strict_workpiece_twin').value
+        )
+        self._safety_auth_timeout = float(
+            self.get_parameter('safety_authorize_timeout_sec').value
+        )
+        self._workpiece_timeout = float(
+            self.get_parameter('workpiece_service_timeout_sec').value
+        )
+        self._joint_state_timeout = float(
+            self.get_parameter('joint_state_timeout_sec').value
+        )
+        self._gripper_repeats = max(
+            1, int(self.get_parameter('gripper_publish_repeats').value)
+        )
+
+        self._cb_group = ReentrantCallbackGroup()
+
+        # Load and strictly validate all station trajectories at startup.
+        all_stations = load_station_trajectories(config_path or None)
+        if requested_station == 'all':
+            selected_ids = list(all_stations.keys())
+        elif requested_station in all_stations:
+            selected_ids = [requested_station]
+        else:
+            valid = ', '.join(['all', *sorted(all_stations.keys())])
+            raise ValueError(
+                f'Unknown station_id "{requested_station}". Valid values: {valid}'
+            )
+
+        for sid in selected_ids:
+            errors = validate_station_config(
+                all_stations[sid], rate_hz=self._trajectory_rate_hz
+            )
+            if errors:
+                joined = '; '.join(errors)
+                raise ValueError(
+                    f'Invalid station_trajectories.yaml for "{sid}": {joined}'
+                )
+
+        # Safety state cache
+        self._safety_lock = threading.Lock()
+        self._estop_active: bool = False
+        self._latest_safety_status: SafetyStatus | None = None
+
+        safety_auth_srv = str(self.get_parameter('safety_authorize_service').value)
+        safety_status_topic = str(self.get_parameter('safety_status_topic').value)
+        workpiece_srv = str(self.get_parameter('workpiece_manage_service').value)
+        station_status_topic = str(self.get_parameter('station_status_topic').value)
+
+        self._safety_auth_client = self.create_client(
+            AuthorizeAction, safety_auth_srv, callback_group=self._cb_group
+        )
+        self._workpiece_client = self.create_client(
+            AttachWorkpiece, workpiece_srv, callback_group=self._cb_group
+        )
+        self._safety_status_sub = self.create_subscription(
+            SafetyStatus,
+            safety_status_topic,
+            self._on_safety_status,
+            10,
+            callback_group=self._cb_group,
+        )
+        self._station_status_pub = self.create_publisher(
+            StationStatus, station_status_topic, 10
+        )
+
+        self._stations: dict[str, StationRuntime] = {}
+        for sid in selected_ids:
+            cfg = all_stations[sid]
+            traj_pub = self.create_publisher(
+                JointTrajectory, f'/{cfg.robot_name}/joint_trajectory', 10
+            )
+            gripper_pub = self.create_publisher(
+                Float64, f'/{cfg.robot_name}/gripper/position_command', 10
+            )
+            joint_sub = self.create_subscription(
+                JointState,
+                f'/{cfg.robot_name}/joint_states',
+                lambda msg, station_key=sid: self._on_joint_state(station_key, msg),
+                10,
+                callback_group=self._cb_group,
+            )
+            action_name = f'/usine40/manipulation/{sid}/execute'
+            action_server = ActionServer(
+                self,
+                ExecuteManipulation,
+                action_name,
+                execute_callback=lambda gh, station_key=sid: self._execute_goal(
+                    station_key, gh
+                ),
+                goal_callback=lambda req, station_key=sid: self._handle_goal(
+                    station_key, req
+                ),
+                cancel_callback=self._handle_cancel,
+                callback_group=self._cb_group,
+            )
+            runtime = StationRuntime(
+                config=cfg,
+                traj_pub=traj_pub,
+                gripper_pub=gripper_pub,
+                joint_state_sub=joint_sub,
+                action_server=action_server,
+                last_commanded_positions=cfg.waypoints.get('home'),
+            )
+            self._stations[sid] = runtime
+            self.get_logger().info(
+                f'Station "{sid}" ({cfg.robot_name}) serving {action_name} '
+                f'with operations: {sorted(cfg.operations.keys())}'
+            )
+
+        status_rate = max(
+            0.2, float(self.get_parameter('status_publish_rate_hz').value)
+        )
+        self._status_timer = self.create_timer(
+            1.0 / status_rate,
+            self._publish_all_station_statuses,
+            callback_group=self._cb_group,
+        )
+        self._publish_all_station_statuses()
+
+    # ------------------------------------------------------------------
+    # Subscriptions & Status Publishing
+    # ------------------------------------------------------------------
+    def _on_joint_state(self, station_id: str, msg: JointState) -> None:
+        runtime = self._stations[station_id]
+        try:
+            ordered = reorder_joint_vector(
+                msg.name, msg.position, runtime.config.joint_names
+            )
+        except ValueError:
+            return
+        # Clamp tiny physics solver overshoots into exact SDF bounds.
+        clamped = tuple(
+            min(max(val, lo), hi)
+            for val, (lo, hi) in zip(
+                ordered, runtime.config.joint_limits, strict=True
+            )
+        )
+        runtime.latest_positions = clamped
+
+    def _on_safety_status(self, msg: SafetyStatus) -> None:
+        with self._safety_lock:
+            previously_active = self._estop_active
+            self._latest_safety_status = msg
+            self._estop_active = bool(msg.estop_active)
+
+        if msg.estop_active and not previously_active:
+            self.get_logger().error(
+                f'E-STOP ACTIVE ({msg.active_veto_reason}) — halting active manipulation stations!'
+            )
+            for sid, runtime in self._stations.items():
+                if runtime.active_motion:
+                    self._command_hold_position(runtime)
+                    self._set_station_status(
+                        runtime,
+                        state='ESTOP_ABORTED',
+                        detail=f'E-Stop triggered: {msg.active_veto_reason}',
+                    )
+                    self.get_logger().warn(
+                        f'Station "{sid}" commanded to hold current pose due to E-Stop.'
+                    )
+
+    def _is_estop_active(self) -> bool:
+        with self._safety_lock:
+            return self._estop_active
+
+    def _is_interlock_clear(self, station_cfg: StationConfig) -> tuple[bool, str]:
+        with self._safety_lock:
+            status = self._latest_safety_status
+        if status is None:
+            return True, ''
+        if status.estop_active:
+            return False, f'E-Stop active ({status.active_veto_reason})'
+        if station_cfg.interlock_field and hasattr(status, station_cfg.interlock_field):
+            if not bool(getattr(status, station_cfg.interlock_field)):
+                return (
+                    False,
+                    f'Interlock {station_cfg.interlock_field} not clear '
+                    f'({status.active_veto_reason})',
+                )
+        return True, ''
+
+    def _publish_station_status(self, runtime: StationRuntime) -> None:
+        msg = StationStatus()
+        msg.stamp = self.get_clock().now().to_msg()
+        msg.station_id = runtime.config.station_id
+        msg.state = runtime.state
+        msg.current_action = runtime.current_action
+        msg.current_part_id = runtime.current_part_id
+        msg.progress = float(runtime.progress)
+        msg.detail = runtime.detail
+        self._station_status_pub.publish(msg)
+
+    def _publish_all_station_statuses(self) -> None:
+        for runtime in self._stations.values():
+            self._publish_station_status(runtime)
+
+    def _set_station_status(
+        self,
+        runtime: StationRuntime,
+        *,
+        state: str | None = None,
+        current_action: str | None = None,
+        current_part_id: str | None = None,
+        progress: float | None = None,
+        detail: str | None = None,
+    ) -> None:
+        if state is not None:
+            runtime.state = state
+        if current_action is not None:
+            runtime.current_action = current_action
+        if current_part_id is not None:
+            runtime.current_part_id = current_part_id
+        if progress is not None:
+            runtime.progress = max(0.0, min(1.0, float(progress)))
+        if detail is not None:
+            runtime.detail = detail
+        self._publish_station_status(runtime)
+
+    # ------------------------------------------------------------------
+    # ROS 2 Service Helpers (Fail-Closed Safety & Workpiece Twin)
+    # ------------------------------------------------------------------
+    def _call_service_sync(
+        self, client: Any, request: Any, timeout_sec: float
+    ) -> tuple[bool, Any, str]:
+        if not client.wait_for_service(timeout_sec=timeout_sec):
+            return False, None, f'service "{client.srv_name}" unavailable after {timeout_sec:.1f}s'
+
+        future = client.call_async(request)
+        done_event = threading.Event()
+        future.add_done_callback(lambda _f: done_event.set())
+        if not done_event.wait(timeout=timeout_sec):
+            future.cancel()
+            return False, None, f'service "{client.srv_name}" timed out after {timeout_sec:.1f}s'
+
+        try:
+            response = future.result()
+        except Exception as exc:
+            return False, None, f'service "{client.srv_name}" raised exception: {exc}'
+        return True, response, ''
+
+    def _authorize_motion(
+        self,
+        runtime: StationRuntime,
+        operation: str,
+        part_id: str,
+        speed_scale: float,
+    ) -> tuple[bool, str]:
+        if self._is_estop_active():
+            return False, 'Rejected: global E-Stop is active'
+
+        if not self._require_safety_auth:
+            interlock_ok, interlock_reason = self._is_interlock_clear(runtime.config)
+            if not interlock_ok:
+                return False, f'Rejected: {interlock_reason}'
+            return True, 'Safety authorization bypassed by parameter'
+
+        req = AuthorizeAction.Request()
+        req.requester = f'manipulation_{runtime.config.station_id}'
+        req.action_type = operation
+        req.target_zone = runtime.config.station_id
+        req.part_id = part_id
+        req.payload_json = json.dumps(
+            {
+                'robot_name': runtime.config.robot_name,
+                'operation': operation,
+                'speed_scale': round(speed_scale, 3),
+            }
+        )
+        ok, resp, err = self._call_service_sync(
+            self._safety_auth_client, req, self._safety_auth_timeout
+        )
+        if not ok or resp is None:
+            return False, f'Fail-closed safety veto: {err}'
+        if not resp.authorized:
+            return False, f'Safety supervisor denied action: {resp.reason}'
+        return True, f'Authorized (token={resp.token_id})'
+
+    def _update_workpiece(
+        self,
+        part_id: str,
+        action: WorkpieceAction,
+    ) -> tuple[bool, str]:
+        if not part_id:
+            return True, 'No part_id specified; skipping workpiece twin update'
+
+        req = AttachWorkpiece.Request()
+        req.command = action.command
+        req.part_id = part_id
+        req.batch_id = ''
+        req.holder = action.holder
+        req.stage = action.stage
+        req.quality_status = action.quality_status
+        req.simulated_defect = action.simulated_defect
+        req.defect_type = action.defect_type
+
+        ok, resp, err = self._call_service_sync(
+            self._workpiece_client, req, self._workpiece_timeout
+        )
+        if not ok or resp is None:
+            msg = f'Workpiece twin update failed ({action.command} -> {action.holder}): {err}'
+            if self._strict_workpiece_twin:
+                return False, msg
+            self.get_logger().warn(msg)
+            return True, msg
+        if not resp.success:
+            msg = (
+                f'Workpiece twin rejected {action.command} for "{part_id}": '
+                f'{resp.message}'
+            )
+            if self._strict_workpiece_twin:
+                return False, msg
+            self.get_logger().warn(msg)
+            return True, msg
+        return True, resp.message
+
+    # ------------------------------------------------------------------
+    # Motion & Gripper Primitives
+    # ------------------------------------------------------------------
+    def _now_sec(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def _wait_duration(
+        self,
+        duration_sec: float,
+        goal_handle: Any | None = None,
+    ) -> tuple[bool, str]:
+        """Clock-aware wait supporting sim_time, immediate E-Stop abort, and cancellation."""
+        if duration_sec <= 0.0:
+            return True, ''
+
+        start_ros = self._now_sec()
+        start_wall = time.monotonic()
+        # Guard against dead /clock in offline setups when sim_time is not progressing.
+        max_wall_guard = max(duration_sec * 10.0 + 10.0, 30.0)
+
+        while rclpy.ok():
+            if self._is_estop_active():
+                return False, 'Aborted: E-Stop active'
+            if goal_handle is not None and goal_handle.is_cancel_requested:
+                return False, 'Canceled by client request'
+
+            elapsed_ros = self._now_sec() - start_ros
+            if elapsed_ros >= duration_sec:
+                return True, ''
+
+            if (time.monotonic() - start_wall) > max_wall_guard:
+                return False, (
+                    f'Timed out waiting {duration_sec:.2f}s on ROS clock '
+                    f'(elapsed={elapsed_ros:.2f}s)'
+                )
+
+            time.sleep(0.02)
+
+        return False, 'ROS node shutting down'
+
+    def _resolve_start_positions(
+        self, runtime: StationRuntime
+    ) -> tuple[tuple[float, ...] | None, str]:
+        if runtime.latest_positions is not None:
+            return runtime.latest_positions, ''
+
+        deadline = time.monotonic() + self._joint_state_timeout
+        while rclpy.ok() and runtime.latest_positions is None and time.monotonic() < deadline:
+            if self._is_estop_active():
+                return None, 'Aborted: E-Stop active while waiting for joint_states'
+            time.sleep(0.02)
+
+        if runtime.latest_positions is not None:
+            return runtime.latest_positions, ''
+
+        if self._require_joint_feedback:
+            return (
+                None,
+                f'No joint_states received on /{runtime.config.robot_name}/joint_states '
+                f'within {self._joint_state_timeout:.1f}s',
+            )
+
+        fallback = runtime.last_commanded_positions or runtime.config.waypoints['home']
+        self.get_logger().warn(
+            f'Station "{runtime.config.station_id}": no live joint_states on '
+            f'/{runtime.config.robot_name}/joint_states; using fallback pose '
+            f'(require_joint_state_feedback=False).'
+        )
+        return fallback, ''
+
+    def _to_ros_trajectory(
+        self,
+        joint_names: Sequence[str],
+        samples: Sequence[TrajectoryPoint],
+    ) -> JointTrajectory:
+        msg = JointTrajectory()
+        msg.joint_names = list(joint_names)
+        for sample in samples:
+            pt = JointTrajectoryPoint()
+            pt.positions = list(sample.positions)
+            pt.velocities = list(sample.velocities)
+            pt.accelerations = list(sample.accelerations)
+            sec, nanosec = seconds_to_sec_nanosec(sample.time_from_start)
+            pt.time_from_start.sec = sec
+            pt.time_from_start.nanosec = nanosec
+            msg.points.append(pt)
+        return msg
+
+    def _command_hold_position(self, runtime: StationRuntime) -> None:
+        hold_q = runtime.latest_positions or runtime.last_commanded_positions
+        if hold_q is None:
+            return
+        samples = generate_min_jerk_trajectory(
+            hold_q, hold_q, duration_sec=0.1, rate_hz=self._trajectory_rate_hz
+        )
+        runtime.traj_pub.publish(
+            self._to_ros_trajectory(runtime.config.joint_names, samples)
+        )
+        runtime.last_commanded_positions = hold_q
+
+    def _publish_gripper(
+        self,
+        runtime: StationRuntime,
+        action: str,
+        goal_handle: Any,
+    ) -> tuple[bool, str]:
+        target_m = (
+            runtime.config.gripper.open_position_m
+            if action == 'open'
+            else runtime.config.gripper.close_position_m
+        )
+        msg = Float64()
+        msg.data = float(target_m)
+        for idx in range(self._gripper_repeats):
+            if self._is_estop_active():
+                return False, 'Aborted: E-Stop active'
+            if goal_handle.is_cancel_requested:
+                return False, 'Canceled by client request'
+            runtime.gripper_pub.publish(msg)
+            if idx + 1 < self._gripper_repeats:
+                time.sleep(0.05)
+
+        return self._wait_duration(
+            runtime.config.gripper.actuation_wait_sec, goal_handle=goal_handle
+        )
+
+    def _execute_trajectory_segment(
+        self,
+        runtime: StationRuntime,
+        q_target: tuple[float, ...],
+        nominal_duration_sec: float,
+        speed_scale: float,
+        goal_handle: Any,
+    ) -> tuple[bool, str]:
+        q_start, start_err = self._resolve_start_positions(runtime)
+        if q_start is None:
+            return False, start_err
+
+        max_delta = max(
+            abs(t - s) for s, t in zip(q_start, q_target, strict=True)
+        )
+        if max_delta < 1e-3:
+            effective_duration = min(max(0.1, nominal_duration_sec / speed_scale), 0.2)
+        else:
+            scaled_duration = max(0.1, nominal_duration_sec / speed_scale)
+            min_safe_duration = min_duration_for_velocity_limits(
+                q_start,
+                q_target,
+                runtime.config.velocity_limits,
+                safety_factor=0.90,
+                min_duration_sec=0.1,
+            )
+            effective_duration = max(scaled_duration, min_safe_duration)
+
+        samples = generate_min_jerk_trajectory(
+            q_start,
+            q_target,
+            duration_sec=effective_duration,
+            rate_hz=self._trajectory_rate_hz,
+        )
+        check = validate_trajectory_limits(
+            samples,
+            runtime.config.joint_limits,
+            runtime.config.velocity_limits,
+            joint_names=runtime.config.joint_names,
+            require_velocities=True,
+            require_strictly_increasing_time=True,
+        )
+        if not check.valid:
+            return False, f'Generated trajectory failed safety validation: {check.reason}'
+
+        runtime.traj_pub.publish(
+            self._to_ros_trajectory(runtime.config.joint_names, samples)
+        )
+        runtime.last_commanded_positions = q_target
+
+        ok, wait_msg = self._wait_duration(effective_duration, goal_handle=goal_handle)
+        if not ok:
+            self._command_hold_position(runtime)
+            return False, wait_msg
+        return True, ''
+
+    # ------------------------------------------------------------------
+    # Action Server Callbacks
+    # ------------------------------------------------------------------
+    def _handle_goal(
+        self, station_id: str, goal_request: ExecuteManipulation.Goal
+    ) -> GoalResponse:
+        runtime = self._stations[station_id]
+        if goal_request.station_id and goal_request.station_id != station_id:
+            self.get_logger().warn(
+                f'Rejecting goal for station "{goal_request.station_id}" on '
+                f'"{station_id}" action server.'
+            )
+            return GoalResponse.REJECT
+
+        if goal_request.operation not in runtime.config.operations:
+            self.get_logger().warn(
+                f'Rejecting unknown operation "{goal_request.operation}" on '
+                f'station "{station_id}". Available: {sorted(runtime.config.operations.keys())}'
+            )
+            return GoalResponse.REJECT
+
+        if self._is_estop_active():
+            self.get_logger().warn(
+                f'Rejecting goal "{goal_request.operation}" on "{station_id}": E-Stop active.'
+            )
+            return GoalResponse.REJECT
+
+        return GoalResponse.ACCEPT
+
+    def _handle_cancel(self, _goal_handle: Any) -> CancelResponse:
+        return CancelResponse.ACCEPT
+
+    def _execute_goal(
+        self, station_id: str, goal_handle: Any
+    ) -> ExecuteManipulation.Result:
+        runtime = self._stations[station_id]
+        goal: ExecuteManipulation.Goal = goal_handle.request
+        result = ExecuteManipulation.Result()
+        start_time = self._now_sec()
+
+        speed_scale = float(goal.speed_scale)
+        if speed_scale <= 0.0:
+            speed_scale = self._default_speed_scale
+        speed_scale = max(0.1, min(2.0, speed_scale))
+
+        with runtime.lock:
+            auth_ok, auth_reason = self._authorize_motion(
+                runtime, goal.operation, goal.part_id, speed_scale
+            )
+            if not auth_ok:
+                self._set_station_status(
+                    runtime,
+                    state='ESTOP_ABORTED' if self._is_estop_active() else 'BLOCKED',
+                    current_action=goal.operation,
+                    current_part_id=goal.part_id,
+                    progress=0.0,
+                    detail=auth_reason,
+                )
+                goal_handle.abort()
+                result.success = False
+                result.message = auth_reason
+                result.duration_sec = float(max(0.0, self._now_sec() - start_time))
+                return result
+
+            steps: tuple[OperationStep, ...] = runtime.config.operations[goal.operation]
+            total_steps = len(steps)
+            runtime.active_motion = True
+            self._set_station_status(
+                runtime,
+                state='EXECUTING',
+                current_action=goal.operation,
+                current_part_id=goal.part_id,
+                progress=0.0,
+                detail=f'Starting {goal.operation} ({auth_reason})',
+            )
+
+            try:
+                for idx, step in enumerate(steps):
+                    if self._is_estop_active():
+                        self._command_hold_position(runtime)
+                        self._set_station_status(
+                            runtime,
+                            state='ESTOP_ABORTED',
+                            detail=f'E-Stop aborted {goal.operation} at phase {step.phase}',
+                        )
+                        goal_handle.abort()
+                        result.success = False
+                        result.message = f'Aborted: E-Stop active during phase "{step.phase}"'
+                        result.duration_sec = float(max(0.0, self._now_sec() - start_time))
+                        return result
+
+                    if goal_handle.is_cancel_requested:
+                        self._command_hold_position(runtime)
+                        self._set_station_status(
+                            runtime,
+                            state='IDLE',
+                            current_action='',
+                            current_part_id='',
+                            progress=0.0,
+                            detail=f'Canceled {goal.operation} at phase {step.phase}',
+                        )
+                        goal_handle.canceled()
+                        result.success = False
+                        result.message = f'Canceled during phase "{step.phase}"'
+                        result.duration_sec = float(max(0.0, self._now_sec() - start_time))
+                        return result
+
+                    step_progress = idx / max(1, total_steps)
+                    fb = ExecuteManipulation.Feedback()
+                    fb.phase = step.phase
+                    fb.progress = float(step_progress)
+                    goal_handle.publish_feedback(fb)
+                    self._set_station_status(
+                        runtime,
+                        state='EXECUTING',
+                        progress=step_progress,
+                        detail=f'{goal.operation}: {step.phase}',
+                    )
+
+                    # 1) Joint motion (if waypoint specified)
+                    if step.waypoint is not None:
+                        target_q = runtime.config.waypoints[step.waypoint]
+                        ok, err_msg = self._execute_trajectory_segment(
+                            runtime,
+                            target_q,
+                            step.duration_sec,
+                            speed_scale,
+                            goal_handle,
+                        )
+                        if not ok:
+                            is_cancel = 'Canceled' in err_msg
+                            self._set_station_status(
+                                runtime,
+                                state=(
+                                    'ESTOP_ABORTED'
+                                    if self._is_estop_active()
+                                    else ('IDLE' if is_cancel else 'ERROR')
+                                ),
+                                detail=err_msg,
+                            )
+                            if is_cancel:
+                                goal_handle.canceled()
+                            else:
+                                goal_handle.abort()
+                            result.success = False
+                            result.message = err_msg
+                            result.duration_sec = float(
+                                max(0.0, self._now_sec() - start_time)
+                            )
+                            return result
+
+                    # 2) Gripper actuation (if specified)
+                    if step.gripper is not None:
+                        ok, err_msg = self._publish_gripper(
+                            runtime, step.gripper, goal_handle
+                        )
+                        if not ok:
+                            is_cancel = 'Canceled' in err_msg
+                            self._set_station_status(
+                                runtime,
+                                state=(
+                                    'ESTOP_ABORTED'
+                                    if self._is_estop_active()
+                                    else ('IDLE' if is_cancel else 'ERROR')
+                                ),
+                                detail=err_msg,
+                            )
+                            if is_cancel:
+                                goal_handle.canceled()
+                            else:
+                                goal_handle.abort()
+                            result.success = False
+                            result.message = err_msg
+                            result.duration_sec = float(
+                                max(0.0, self._now_sec() - start_time)
+                            )
+                            return result
+
+                    # 3) Workpiece twin attachment / stage / rework update (if specified)
+                    if step.workpiece is not None:
+                        ok, wp_msg = self._update_workpiece(
+                            goal.part_id, step.workpiece
+                        )
+                        if not ok:
+                            self._set_station_status(
+                                runtime,
+                                state='ERROR',
+                                detail=wp_msg,
+                            )
+                            goal_handle.abort()
+                            result.success = False
+                            result.message = wp_msg
+                            result.duration_sec = float(
+                                max(0.0, self._now_sec() - start_time)
+                            )
+                            return result
+
+                # Completed all steps successfully.
+                fb = ExecuteManipulation.Feedback()
+                fb.phase = 'completed'
+                fb.progress = 1.0
+                goal_handle.publish_feedback(fb)
+
+                elapsed = float(max(0.0, self._now_sec() - start_time))
+                self._set_station_status(
+                    runtime,
+                    state='IDLE',
+                    current_action='',
+                    current_part_id='',
+                    progress=1.0,
+                    detail=f'Completed {goal.operation} in {elapsed:.2f}s',
+                )
+                goal_handle.succeed()
+                result.success = True
+                result.message = (
+                    f'{station_id}: completed {goal.operation} '
+                    f'for part "{goal.part_id or "none"}"'
+                )
+                result.duration_sec = elapsed
+                return result
+            finally:
+                runtime.active_motion = False
+
+
+def main(args: list[str] | None = None) -> None:
+    rclpy.init(args=args)
+    node = ManipulationStationNode()
+    executor = MultiThreadedExecutor(num_threads=8)
+    executor.add_node(node)
+    try:
+        executor.spin()
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        executor.shutdown()
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

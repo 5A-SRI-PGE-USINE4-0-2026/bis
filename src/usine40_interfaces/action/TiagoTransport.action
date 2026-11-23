@@ -1,0 +1,11 @@
+string mission
+string part_id
+string waypoint_name
+---
+bool success
+string message
+float32 duration_sec
+---
+string phase
+float32 progress
+geometry_msgs/Pose2D current_pose

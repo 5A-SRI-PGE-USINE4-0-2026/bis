@@ -1,0 +1,12 @@
+string command
+string part_id
+string batch_id
+string holder
+string stage
+string quality_status
+bool simulated_defect
+string defect_type
+---
+bool success
+string message
+usine40_interfaces/WorkpieceState state

@@ -1,0 +1,5 @@
+string instruction
+bool auto_confirm
+---
+bool success
+usine40_interfaces/NaturalLanguagePlanProposal proposal

@@ -1,0 +1,1264 @@
+<?xml version="1.0" ?>
+<sdf version="1.9">
+  <world name="usine40_room315">
+    <physics name="5ms" type="ignored">
+      <max_step_size>0.005</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin
+        filename="gz-sim-physics-system"
+        name="gz::sim::systems::Physics">
+    </plugin>
+    <plugin
+        filename="gz-sim-user-commands-system"
+        name="gz::sim::systems::UserCommands">
+    </plugin>
+    <plugin
+        filename="gz-sim-scene-broadcaster-system"
+        name="gz::sim::systems::SceneBroadcaster">
+    </plugin>
+    <plugin
+        filename="gz-sim-sensors-system"
+        name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin
+        filename="gz-sim-imu-system"
+        name="gz::sim::systems::Imu">
+    </plugin>
+    <gravity>0.0 0.0 -9.8</gravity>
+
+    <scene>
+      <ambient>0.4 0.4 0.4 1</ambient>
+      <background>0.7 0.7 0.7 1</background>
+      <shadows>false</shadows>
+      <grid>false</grid>
+      <origin_visual>false</origin_visual>
+    </scene>
+
+    <include>
+      <uri>model://sun</uri>
+    </include>
+
+    <include>
+      <uri>model://ground_plane</uri>
+    </include>
+
+    <include>
+      <uri>model://room_315</uri>
+      <name>room_315_1</name>
+      <pose>0.0 0.0 0 0 0 -1.57</pose>
+    </include>
+
+    <!-- Robot support tables -->
+    <include>
+      <uri>model://kuka_table</uri>
+      <name>room315_kuka_table_1</name>
+      <pose>-10.6096 -6.0 0.5 -1.57 0 1.57</pose>
+    </include>
+
+    <include>
+      <uri>model://staubli_table</uri>
+      <name>room315_staubli_table_1</name>
+      <pose>-14.9062 -6.0 0.5 -1.57 0 1.57</pose>
+    </include>
+
+    <include>
+      <uri>model://table_yaskawa</uri>
+      <name>room315_yaskawa_table_1</name>
+      <pose>-10.6436 -2.97 0.5 0 0 1.57</pose>
+    </include>
+
+    <include>
+      <uri>model://table_yaskawa</uri>
+      <name>room315_yaskawa_table_2</name>
+      <pose>-14.9162 -2.97 0.5 0 0 1.57</pose>
+    </include>
+
+    <!-- Room 315 industrial fixtures -->
+    <include>
+      <uri>model://carter_droit</uri>
+      <name>room315_carter_droit_1</name>
+      <pose>-14.39 -2.33 0 0 0 1.57</pose>
+    </include>
+
+    <include>
+      <uri>model://carter_gauche</uri>
+      <name>room315_carter_gauche_1</name>
+      <pose>-13.34 -2.33 0 0 0 1.57</pose>
+    </include>
+
+    <include>
+      <uri>model://cell_static_gauche_final</uri>
+      <name>cell_static_gauche_final_1</name>
+      <pose>-9.65 -3.6 0.0 0 0 3.14</pose>
+    </include>
+
+    <include>
+      <uri>model://cell_static_droit_final</uri>
+      <name>room315_cell_static_droit_final_1</name>
+      <pose>-15.9170 -5.81 0.0 0.0 0.0 0.0</pose>
+    </include>
+
+    <!-- Cell path rails. Adjust the pose values here: x y z roll pitch yaw. -->
+    <include>
+      <uri>model://cell_path_left</uri>
+      <name>room315_cell_path_left_1</name>
+      <pose>-11.865 -5.56 0.733 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://cell_path_right</uri>
+      <name>room315_cell_path_right_1</name>
+      <pose>-13.705 -3.843 0.733 0 0 3.14</pose>
+    </include>
+
+    <!-- Room 315 shuttle. Adjust the pose values here: x y z roll pitch yaw. -->
+    <include>
+      <uri>model://room315_shuttle_R1</uri>
+      <name>room315_right_shuttle_1</name>
+      <pose>0 0 -10 0 0 0</pose>
+    </include>
+
+    <!-- Extra shuttle instances for multi-shuttle kinematic tests.
+         They start hidden below the floor and are moved to allowed start slots by
+         room_315_kinematic_shuttle_node.py when shuttle_count > 1. -->
+    <include>
+      <uri>model://room315_shuttle_R2</uri>
+      <name>room315_right_shuttle_2</name>
+      <pose>0 0 -10 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://room315_shuttle_R3</uri>
+      <name>room315_right_shuttle_3</name>
+      <pose>0 0 -10 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://room315_shuttle_R4</uri>
+      <name>room315_right_shuttle_4</name>
+      <pose>0 0 -10 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://room315_shuttle_L1</uri>
+      <name>room315_left_shuttle_1</name>
+      <pose>0 0 -10 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://room315_shuttle_L2</uri>
+      <name>room315_left_shuttle_2</name>
+      <pose>0 0 -10 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://room315_shuttle_L3</uri>
+      <name>room315_left_shuttle_3</name>
+      <pose>0 0 -10 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://room315_shuttle_L4</uri>
+      <name>room315_left_shuttle_4</name>
+      <pose>0 0 -10 0 0 0</pose>
+    </include>
+
+    <!-- Placeholder static switch instances using the cell_static-colored switch model. -->
+    <include>
+      <uri>model://rail_switch_3pos_droit_static_black</uri>
+      <name>static_droit_switch_1</name>
+      <pose>-13.715 -4.515 0.726 0 0 1.02</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit_static_black</uri>
+      <name>static_droit_switch_2</name>
+      <pose>-13.72 -4.89 0.726 0 0 -0.02</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit_static_black</uri>
+      <name>static_gauche_switch_1</name>
+      <pose>-11.848 -4.515 0.726 0 0 3.13319</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit_static_black</uri>
+      <name>static_gauche_switch_2</name>
+      <pose>-11.849 -4.885 0.726 0 0 -2.13</pose>
+    </include>
+
+    <!-- Placeholder switch instances for the two MFJA rail networks. -->
+    <include>
+      <uri>model://rail_switch_3pos_droit</uri>
+      <name>A3_droit_switch</name>
+      <pose>-15.747 -4.98 0.726 0 0 0.50666</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit</uri>
+      <name>A4_droit_switch</name>
+      <pose>-14.285 -5.075 0.726 0 0 3.13</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit</uri>
+      <name>A1_droit_switch</name>
+      <pose>-14.282 -4.329 0.726 0 0 -2.1</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit</uri>
+      <name>A2_droit_switch</name>
+      <pose>-15.747 -4.42 0.726 0 0 0.50666</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit</uri>
+      <name>A4_gauche_switch</name>
+      <pose>-9.822 -4.982 0.726 0 0 -2.63653</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit</uri>
+      <name>A3_gauche_switch</name>
+      <pose>-11.288 -5.071 0.726 0 0 1.04</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit</uri>
+      <name>A2_gauche_switch</name>
+      <pose>-11.285 -4.329 0.726 0 0 -0.025</pose>
+    </include>
+
+    <include>
+      <uri>model://rail_switch_3pos_droit</uri>
+      <name>A1_gauche_switch</name>
+      <pose>-9.822 -4.42 0.726 0 0 -2.63653</pose>
+    </include>
+
+    <!-- Visual observation rig: rail-focused RGB-D cameras and visual slot markers. -->
+    <include>
+      <uri>model://room315_visual_observation_rig</uri>
+      <name>room315_visual_observation_rig_1</name>
+      <pose>0 0 0 0 0 0</pose>
+    </include>
+
+    <!-- ================================================================== -->
+    <!-- UPSSITECH SRI Usine 4.0 Collaborative Digital Twin Additions       -->
+    <!-- ================================================================== -->
+
+    <!-- (a) Zone de Stock table (0.80 x 0.80 x 0.72 m) with blue floor border -->
+    <model name="usine40_stock_table">
+      <static>true</static>
+      <pose>-9.00 -0.80 0.0 0 0 0</pose>
+      <link name="stock_table_link">
+        <collision name="stock_table_collision">
+          <pose>0 0 0.36 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.80 0.80 0.72</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="stock_tabletop">
+          <pose>0 0 0.70 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.80 0.80 0.04</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.78 0.80 0.83 1</ambient>
+            <diffuse>0.78 0.80 0.83 1</diffuse>
+            <specular>0.25 0.25 0.28 1</specular>
+          </material>
+        </visual>
+        <visual name="stock_staging_pad">
+          <pose>0 0 0.722 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.24 0.18 0.004</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.12 0.42 0.88 1</ambient>
+            <diffuse>0.12 0.42 0.88 1</diffuse>
+            <specular>0.15 0.15 0.20 1</specular>
+          </material>
+        </visual>
+        <visual name="stock_front_accent">
+          <pose>0 -0.402 0.70 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.80 0.008 0.025</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.10 0.45 0.92 1</ambient>
+            <diffuse>0.10 0.45 0.92 1</diffuse>
+          </material>
+        </visual>
+        <visual name="stock_leg_fl">
+          <pose>-0.355 -0.355 0.34 0 0 0</pose>
+          <geometry><box><size>0.045 0.045 0.68</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="stock_leg_fr">
+          <pose>0.355 -0.355 0.34 0 0 0</pose>
+          <geometry><box><size>0.045 0.045 0.68</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="stock_leg_rl">
+          <pose>-0.355 0.355 0.34 0 0 0</pose>
+          <geometry><box><size>0.045 0.045 0.68</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="stock_leg_rr">
+          <pose>0.355 0.355 0.34 0 0 0</pose>
+          <geometry><box><size>0.045 0.045 0.68</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="stock_crossbar_front">
+          <pose>0 -0.355 0.14 0 0 0</pose>
+          <geometry><box><size>0.71 0.035 0.035</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="stock_crossbar_rear">
+          <pose>0 0.355 0.14 0 0 0</pose>
+          <geometry><box><size>0.71 0.035 0.035</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="stock_crossbar_left">
+          <pose>-0.355 0 0.14 0 0 0</pose>
+          <geometry><box><size>0.035 0.71 0.035</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="stock_crossbar_right">
+          <pose>0.355 0 0.14 0 0 0</pose>
+          <geometry><box><size>0.035 0.71 0.035</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <!-- Blue floor safety zone border around Stock table (visual only) -->
+        <visual name="stock_floor_border_north">
+          <pose>0 0.55 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.14 0.045</size></plane></geometry>
+          <material><ambient>0.10 0.42 0.90 1</ambient><diffuse>0.10 0.42 0.90 1</diffuse></material>
+        </visual>
+        <visual name="stock_floor_border_south">
+          <pose>0 -0.55 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.14 0.045</size></plane></geometry>
+          <material><ambient>0.10 0.42 0.90 1</ambient><diffuse>0.10 0.42 0.90 1</diffuse></material>
+        </visual>
+        <visual name="stock_floor_border_west">
+          <pose>-0.55 0 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 1.14</size></plane></geometry>
+          <material><ambient>0.10 0.42 0.90 1</ambient><diffuse>0.10 0.42 0.90 1</diffuse></material>
+        </visual>
+        <visual name="stock_floor_border_east">
+          <pose>0.55 0 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 1.14</size></plane></geometry>
+          <material><ambient>0.10 0.42 0.90 1</ambient><diffuse>0.10 0.42 0.90 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- (b) Zone d'Expedition table (0.80 x 0.80 x 0.72 m) with green floor border -->
+    <model name="usine40_expedition_table">
+      <static>true</static>
+      <pose>-16.60 -0.80 0.0 0 0 0</pose>
+      <link name="expedition_table_link">
+        <collision name="expedition_table_collision">
+          <pose>0 0 0.36 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.80 0.80 0.72</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="expedition_tabletop">
+          <pose>0 0 0.70 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.80 0.80 0.04</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.78 0.80 0.83 1</ambient>
+            <diffuse>0.78 0.80 0.83 1</diffuse>
+            <specular>0.25 0.25 0.28 1</specular>
+          </material>
+        </visual>
+        <visual name="expedition_staging_pad">
+          <pose>0 0 0.722 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.24 0.18 0.004</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.12 0.76 0.26 1</ambient>
+            <diffuse>0.12 0.76 0.26 1</diffuse>
+            <specular>0.15 0.20 0.15 1</specular>
+          </material>
+        </visual>
+        <visual name="expedition_front_accent">
+          <pose>0 -0.402 0.70 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.80 0.008 0.025</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.12 0.78 0.26 1</ambient>
+            <diffuse>0.12 0.78 0.26 1</diffuse>
+          </material>
+        </visual>
+        <visual name="expedition_leg_fl">
+          <pose>-0.355 -0.355 0.34 0 0 0</pose>
+          <geometry><box><size>0.045 0.045 0.68</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="expedition_leg_fr">
+          <pose>0.355 -0.355 0.34 0 0 0</pose>
+          <geometry><box><size>0.045 0.045 0.68</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="expedition_leg_rl">
+          <pose>-0.355 0.355 0.34 0 0 0</pose>
+          <geometry><box><size>0.045 0.045 0.68</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="expedition_leg_rr">
+          <pose>0.355 0.355 0.34 0 0 0</pose>
+          <geometry><box><size>0.045 0.045 0.68</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="expedition_crossbar_front">
+          <pose>0 -0.355 0.14 0 0 0</pose>
+          <geometry><box><size>0.71 0.035 0.035</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="expedition_crossbar_rear">
+          <pose>0 0.355 0.14 0 0 0</pose>
+          <geometry><box><size>0.71 0.035 0.035</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="expedition_crossbar_left">
+          <pose>-0.355 0 0.14 0 0 0</pose>
+          <geometry><box><size>0.035 0.71 0.035</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <visual name="expedition_crossbar_right">
+          <pose>0.355 0 0.14 0 0 0</pose>
+          <geometry><box><size>0.035 0.71 0.035</size></box></geometry>
+          <material><ambient>0.18 0.20 0.23 1</ambient><diffuse>0.18 0.20 0.23 1</diffuse></material>
+        </visual>
+        <!-- Green floor safety zone border around Expedition table (visual only) -->
+        <visual name="expedition_floor_border_north">
+          <pose>0 0.55 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.14 0.045</size></plane></geometry>
+          <material><ambient>0.12 0.76 0.26 1</ambient><diffuse>0.12 0.76 0.26 1</diffuse></material>
+        </visual>
+        <visual name="expedition_floor_border_south">
+          <pose>0 -0.55 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.14 0.045</size></plane></geometry>
+          <material><ambient>0.12 0.76 0.26 1</ambient><diffuse>0.12 0.76 0.26 1</diffuse></material>
+        </visual>
+        <visual name="expedition_floor_border_west">
+          <pose>-0.55 0 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 1.14</size></plane></geometry>
+          <material><ambient>0.12 0.76 0.26 1</ambient><diffuse>0.12 0.76 0.26 1</diffuse></material>
+        </visual>
+        <visual name="expedition_floor_border_east">
+          <pose>0.55 0 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 1.14</size></plane></geometry>
+          <material><ambient>0.12 0.76 0.26 1</ambient><diffuse>0.12 0.76 0.26 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- (c) Inter-cell Montrac linear transfer bridge: Left (-11.85,-4.515,0.78) <-> Right (-13.72,-4.515,0.78) -->
+    <!-- Collision-free visual assembly so shuttles and robots never jam -->
+    <model name="usine40_montrac_bridge">
+      <static>true</static>
+      <pose>-12.785 -4.515 0.0 0 0 0</pose>
+      <link name="montrac_bridge_link">
+        <visual name="bridge_rail_north">
+          <pose>0 0.055 0.78 0 0 0</pose>
+          <geometry><box><size>1.87 0.032 0.045</size></box></geometry>
+          <material>
+            <ambient>0.74 0.77 0.80 1</ambient>
+            <diffuse>0.74 0.77 0.80 1</diffuse>
+            <specular>0.65 0.65 0.70 1</specular>
+          </material>
+        </visual>
+        <visual name="bridge_rail_south">
+          <pose>0 -0.055 0.78 0 0 0</pose>
+          <geometry><box><size>1.87 0.032 0.045</size></box></geometry>
+          <material>
+            <ambient>0.74 0.77 0.80 1</ambient>
+            <diffuse>0.74 0.77 0.80 1</diffuse>
+            <specular>0.65 0.65 0.70 1</specular>
+          </material>
+        </visual>
+        <visual name="bridge_center_track">
+          <pose>0 0 0.765 0 0 0</pose>
+          <geometry><box><size>1.85 0.065 0.025</size></box></geometry>
+          <material>
+            <ambient>0.22 0.24 0.28 1</ambient>
+            <diffuse>0.22 0.24 0.28 1</diffuse>
+          </material>
+        </visual>
+        <visual name="bridge_crosstie_west">
+          <pose>-0.76 0 0.745 0 0 0</pose>
+          <geometry><box><size>0.09 0.17 0.020</size></box></geometry>
+          <material><ambient>0.25 0.27 0.30 1</ambient><diffuse>0.25 0.27 0.30 1</diffuse></material>
+        </visual>
+        <visual name="bridge_crosstie_center">
+          <pose>0.0 0 0.745 0 0 0</pose>
+          <geometry><box><size>0.09 0.17 0.020</size></box></geometry>
+          <material><ambient>0.25 0.27 0.30 1</ambient><diffuse>0.25 0.27 0.30 1</diffuse></material>
+        </visual>
+        <visual name="bridge_crosstie_east">
+          <pose>0.76 0 0.745 0 0 0</pose>
+          <geometry><box><size>0.09 0.17 0.020</size></box></geometry>
+          <material><ambient>0.25 0.27 0.30 1</ambient><diffuse>0.25 0.27 0.30 1</diffuse></material>
+        </visual>
+        <visual name="bridge_pillar_west">
+          <pose>-0.68 0 0.37 0 0 0</pose>
+          <geometry><box><size>0.06 0.14 0.74</size></box></geometry>
+          <material>
+            <ambient>0.62 0.65 0.68 1</ambient>
+            <diffuse>0.62 0.65 0.68 1</diffuse>
+            <specular>0.40 0.40 0.45 1</specular>
+          </material>
+        </visual>
+        <visual name="bridge_pillar_east">
+          <pose>0.68 0 0.37 0 0 0</pose>
+          <geometry><box><size>0.06 0.14 0.74</size></box></geometry>
+          <material>
+            <ambient>0.62 0.65 0.68 1</ambient>
+            <diffuse>0.62 0.65 0.68 1</diffuse>
+            <specular>0.40 0.40 0.45 1</specular>
+          </material>
+        </visual>
+        <visual name="bridge_baseplate_west">
+          <pose>-0.68 0 0.01 0 0 0</pose>
+          <geometry><box><size>0.16 0.24 0.02</size></box></geometry>
+          <material><ambient>0.20 0.22 0.25 1</ambient><diffuse>0.20 0.22 0.25 1</diffuse></material>
+        </visual>
+        <visual name="bridge_baseplate_east">
+          <pose>0.68 0 0.01 0 0 0</pose>
+          <geometry><box><size>0.16 0.24 0.02</size></box></geometry>
+          <material><ambient>0.20 0.22 0.25 1</ambient><diffuse>0.20 0.22 0.25 1</diffuse></material>
+        </visual>
+        <visual name="bridge_endstop_west">
+          <pose>-0.92 0 0.79 0 0 0</pose>
+          <geometry><box><size>0.03 0.14 0.035</size></box></geometry>
+          <material><ambient>0.95 0.45 0.05 1</ambient><diffuse>0.95 0.45 0.05 1</diffuse></material>
+        </visual>
+        <visual name="bridge_endstop_east">
+          <pose>0.92 0 0.79 0 0 0</pose>
+          <geometry><box><size>0.03 0.14 0.035</size></box></geometry>
+          <material><ambient>0.95 0.45 0.05 1</ambient><diffuse>0.95 0.45 0.05 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- (d) Inter-cell kinematic Montrac transfer carriage (controlled via /world/usine40_room315/set_pose) -->
+    <model name="usine40_transfer_carriage">
+      <static>false</static>
+      <pose>-12.785 -4.515 0.8393 0 0 0</pose>
+      <link name="transfer_carriage_link">
+        <kinematic>true</kinematic>
+        <gravity>false</gravity>
+        <inertial>
+          <mass>0.5</mass>
+          <inertia>
+            <ixx>0.005</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.005</iyy><iyz>0</iyz><izz>0.005</izz>
+          </inertia>
+        </inertial>
+        <visual name="carriage_chassis">
+          <pose>0 0 -0.028 0 0 0</pose>
+          <geometry><box><size>0.24 0.18 0.055</size></box></geometry>
+          <material>
+            <ambient>0.22 0.24 0.27 1</ambient>
+            <diffuse>0.22 0.24 0.27 1</diffuse>
+            <specular>0.35 0.35 0.40 1</specular>
+          </material>
+        </visual>
+        <visual name="carriage_bumper_north">
+          <pose>0 0.094 -0.028 0 0 0</pose>
+          <geometry><box><size>0.23 0.016 0.048</size></box></geometry>
+          <material>
+            <ambient>0.95 0.42 0.05 1</ambient>
+            <diffuse>0.95 0.42 0.05 1</diffuse>
+            <specular>0.25 0.20 0.15 1</specular>
+          </material>
+        </visual>
+        <visual name="carriage_bumper_south">
+          <pose>0 -0.094 -0.028 0 0 0</pose>
+          <geometry><box><size>0.23 0.016 0.048</size></box></geometry>
+          <material>
+            <ambient>0.95 0.42 0.05 1</ambient>
+            <diffuse>0.95 0.42 0.05 1</diffuse>
+            <specular>0.25 0.20 0.15 1</specular>
+          </material>
+        </visual>
+        <visual name="carriage_bumper_west">
+          <pose>-0.124 0 -0.028 0 0 0</pose>
+          <geometry><box><size>0.016 0.165 0.042</size></box></geometry>
+          <material><ambient>0.95 0.42 0.05 1</ambient><diffuse>0.95 0.42 0.05 1</diffuse></material>
+        </visual>
+        <visual name="carriage_bumper_east">
+          <pose>0.124 0 -0.028 0 0 0</pose>
+          <geometry><box><size>0.016 0.165 0.042</size></box></geometry>
+          <material><ambient>0.95 0.42 0.05 1</ambient><diffuse>0.95 0.42 0.05 1</diffuse></material>
+        </visual>
+        <visual name="carriage_payload_tray">
+          <pose>0 0 0.004 0 0 0</pose>
+          <geometry><box><size>0.16 0.12 0.008</size></box></geometry>
+          <material>
+            <ambient>0.68 0.71 0.74 1</ambient>
+            <diffuse>0.68 0.71 0.74 1</diffuse>
+            <specular>0.55 0.55 0.60 1</specular>
+          </material>
+        </visual>
+        <visual name="carriage_rail_bogie">
+          <pose>0 0 -0.062 0 0 0</pose>
+          <geometry><box><size>0.18 0.12 0.024</size></box></geometry>
+          <material><ambient>0.14 0.15 0.17 1</ambient><diffuse>0.14 0.15 0.17 1</diffuse></material>
+        </visual>
+        <collision name="transfer_carriage_collision">
+          <pose>0 0 -0.028 0 0 0</pose>
+          <geometry><box><size>0.26 0.20 0.08</size></box></geometry>
+          <surface>
+            <contact>
+              <collide_bitmask>0x0000</collide_bitmask>
+            </contact>
+          </surface>
+        </collision>
+      </link>
+    </model>
+
+    <!-- (e) Stereolabs ZED 2 overhead RGB-D camera for Poste A (yaskawa_table_1) -->
+    <model name="usine40_zed2_poste_a">
+      <static>true</static>
+      <pose>-10.65 -2.95 1.75 0 1.5708 0</pose>
+      <link name="zed2_poste_a_link">
+        <visual name="zed2_housing">
+          <geometry><box><size>0.036 0.175 0.033</size></box></geometry>
+          <material>
+            <ambient>0.15 0.17 0.20 1</ambient>
+            <diffuse>0.15 0.17 0.20 1</diffuse>
+            <specular>0.50 0.52 0.55 1</specular>
+          </material>
+        </visual>
+        <visual name="zed2_faceplate">
+          <pose>0.019 0 0 0 0 0</pose>
+          <geometry><box><size>0.004 0.165 0.026</size></box></geometry>
+          <material>
+            <ambient>0.03 0.035 0.045 1</ambient>
+            <diffuse>0.03 0.035 0.045 1</diffuse>
+            <specular>0.75 0.78 0.85 1</specular>
+          </material>
+        </visual>
+        <visual name="zed2_status_led">
+          <pose>0.020 0 0.011 0 0 0</pose>
+          <geometry><box><size>0.004 0.024 0.004</size></box></geometry>
+          <material>
+            <ambient>0.05 0.78 0.98 1</ambient>
+            <diffuse>0.05 0.78 0.98 1</diffuse>
+            <emissive>0.02 0.45 0.65 1</emissive>
+          </material>
+        </visual>
+        <visual name="zed2_left_lens_barrel">
+          <pose>0.022 0.060 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.011</radius><length>0.010</length></cylinder></geometry>
+          <material><ambient>0.04 0.04 0.05 1</ambient><diffuse>0.04 0.04 0.05 1</diffuse><specular>0.8 0.8 0.9 1</specular></material>
+        </visual>
+        <visual name="zed2_left_lens_glass">
+          <pose>0.026 0.060 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.008</radius><length>0.004</length></cylinder></geometry>
+          <material><ambient>0.05 0.12 0.25 1</ambient><diffuse>0.05 0.12 0.25 1</diffuse><specular>0.9 0.9 1.0 1</specular></material>
+        </visual>
+        <visual name="zed2_right_lens_barrel">
+          <pose>0.022 -0.060 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.011</radius><length>0.010</length></cylinder></geometry>
+          <material><ambient>0.04 0.04 0.05 1</ambient><diffuse>0.04 0.04 0.05 1</diffuse><specular>0.8 0.8 0.9 1</specular></material>
+        </visual>
+        <visual name="zed2_right_lens_glass">
+          <pose>0.026 -0.060 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.008</radius><length>0.004</length></cylinder></geometry>
+          <material><ambient>0.05 0.12 0.25 1</ambient><diffuse>0.05 0.12 0.25 1</diffuse><specular>0.9 0.9 1.0 1</specular></material>
+        </visual>
+        <visual name="zed2_mount_stem">
+          <pose>-0.18 0 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.012</radius><length>0.32</length></cylinder></geometry>
+          <material><ambient>0.30 0.32 0.36 1</ambient><diffuse>0.30 0.32 0.36 1</diffuse></material>
+        </visual>
+
+        <sensor name="zed2_poste_a" type="rgbd_camera">
+          <!-- Placed in front of housing/lenses along local +X (world -Z) to avoid self-occlusion. -->
+          <pose>0.05 0 0 0 0 0</pose>
+          <always_on>true</always_on>
+          <update_rate>10</update_rate>
+          <visualize>false</visualize>
+          <topic>/usine40/zed2_poste_a</topic>
+          <camera>
+            <horizontal_fov>1.05</horizontal_fov>
+            <image>
+              <width>640</width>
+              <height>480</height>
+            </image>
+            <clip>
+              <near>0.1</near>
+              <far>4.0</far>
+            </clip>
+            <optical_frame_id>zed2_poste_a_optical_frame</optical_frame_id>
+          </camera>
+        </sensor>
+      </link>
+    </model>
+
+    <!-- (f) Stereolabs ZED 2 overhead RGB-D camera for Poste B (yaskawa_table_2) -->
+    <model name="usine40_zed2_poste_b">
+      <static>true</static>
+      <pose>-14.85 -2.95 1.75 0 1.5708 0</pose>
+      <link name="zed2_poste_b_link">
+        <visual name="zed2_housing">
+          <geometry><box><size>0.036 0.175 0.033</size></box></geometry>
+          <material>
+            <ambient>0.15 0.17 0.20 1</ambient>
+            <diffuse>0.15 0.17 0.20 1</diffuse>
+            <specular>0.50 0.52 0.55 1</specular>
+          </material>
+        </visual>
+        <visual name="zed2_faceplate">
+          <pose>0.019 0 0 0 0 0</pose>
+          <geometry><box><size>0.004 0.165 0.026</size></box></geometry>
+          <material>
+            <ambient>0.03 0.035 0.045 1</ambient>
+            <diffuse>0.03 0.035 0.045 1</diffuse>
+            <specular>0.75 0.78 0.85 1</specular>
+          </material>
+        </visual>
+        <visual name="zed2_status_led">
+          <pose>0.020 0 0.011 0 0 0</pose>
+          <geometry><box><size>0.004 0.024 0.004</size></box></geometry>
+          <material>
+            <ambient>0.05 0.78 0.98 1</ambient>
+            <diffuse>0.05 0.78 0.98 1</diffuse>
+            <emissive>0.02 0.45 0.65 1</emissive>
+          </material>
+        </visual>
+        <visual name="zed2_left_lens_barrel">
+          <pose>0.022 0.060 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.011</radius><length>0.010</length></cylinder></geometry>
+          <material><ambient>0.04 0.04 0.05 1</ambient><diffuse>0.04 0.04 0.05 1</diffuse><specular>0.8 0.8 0.9 1</specular></material>
+        </visual>
+        <visual name="zed2_left_lens_glass">
+          <pose>0.026 0.060 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.008</radius><length>0.004</length></cylinder></geometry>
+          <material><ambient>0.05 0.12 0.25 1</ambient><diffuse>0.05 0.12 0.25 1</diffuse><specular>0.9 0.9 1.0 1</specular></material>
+        </visual>
+        <visual name="zed2_right_lens_barrel">
+          <pose>0.022 -0.060 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.011</radius><length>0.010</length></cylinder></geometry>
+          <material><ambient>0.04 0.04 0.05 1</ambient><diffuse>0.04 0.04 0.05 1</diffuse><specular>0.8 0.8 0.9 1</specular></material>
+        </visual>
+        <visual name="zed2_right_lens_glass">
+          <pose>0.026 -0.060 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.008</radius><length>0.004</length></cylinder></geometry>
+          <material><ambient>0.05 0.12 0.25 1</ambient><diffuse>0.05 0.12 0.25 1</diffuse><specular>0.9 0.9 1.0 1</specular></material>
+        </visual>
+        <visual name="zed2_mount_stem">
+          <pose>-0.18 0 0 0 1.5708 0</pose>
+          <geometry><cylinder><radius>0.012</radius><length>0.32</length></cylinder></geometry>
+          <material><ambient>0.30 0.32 0.36 1</ambient><diffuse>0.30 0.32 0.36 1</diffuse></material>
+        </visual>
+
+        <sensor name="zed2_poste_b" type="rgbd_camera">
+          <!-- Placed in front of housing/lenses along local +X (world -Z) to avoid self-occlusion. -->
+          <pose>0.05 0 0 0 0 0</pose>
+          <always_on>true</always_on>
+          <update_rate>10</update_rate>
+          <visualize>false</visualize>
+          <topic>/usine40/zed2_poste_b</topic>
+          <camera>
+            <horizontal_fov>1.05</horizontal_fov>
+            <image>
+              <width>640</width>
+              <height>480</height>
+            </image>
+            <clip>
+              <near>0.1</near>
+              <far>4.0</far>
+            </clip>
+            <optical_frame_id>zed2_poste_b_optical_frame</optical_frame_id>
+          </camera>
+        </sensor>
+      </link>
+    </model>
+
+    <!-- (g) 4 Preloaded Visual Workpiece Models (parked at z = -5.0 until activated via set_pose) -->
+
+    <!-- Workpiece variant 1: Raw blue metallic block (0.12 x 0.08 x 0.06 m) -->
+    <model name="usine40_part_raw">
+      <static>false</static>
+      <pose>-10.0 -4.0 -5.0 0 0 0</pose>
+      <link name="part_raw_link">
+        <kinematic>true</kinematic>
+        <gravity>false</gravity>
+        <inertial>
+          <mass>0.2</mass>
+          <inertia>
+            <ixx>0.001</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.001</iyy><iyz>0</iyz><izz>0.001</izz>
+          </inertia>
+        </inertial>
+        <visual name="part_raw_body">
+          <geometry><box><size>0.12 0.08 0.06</size></box></geometry>
+          <material>
+            <ambient>0.15 0.45 0.90 1</ambient>
+            <diffuse>0.15 0.45 0.90 1</diffuse>
+            <specular>0.35 0.45 0.60 1</specular>
+          </material>
+        </visual>
+        <collision name="part_raw_collision">
+          <geometry><box><size>0.12 0.08 0.06</size></box></geometry>
+          <surface>
+            <contact>
+              <collide_bitmask>0x0000</collide_bitmask>
+            </contact>
+          </surface>
+        </collision>
+      </link>
+    </model>
+
+    <!-- Workpiece variant 2: Poste A Op1 sub-assembly (cyan/teal block + top cap, 0.12 x 0.08 x 0.075 m) -->
+    <model name="usine40_part_op1_ok">
+      <static>false</static>
+      <pose>-10.5 -4.0 -5.0 0 0 0</pose>
+      <link name="part_op1_ok_link">
+        <kinematic>true</kinematic>
+        <gravity>false</gravity>
+        <inertial>
+          <mass>0.25</mass>
+          <inertia>
+            <ixx>0.001</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.001</iyy><iyz>0</iyz><izz>0.001</izz>
+          </inertia>
+        </inertial>
+        <visual name="part_op1_base">
+          <pose>0 0 -0.010 0 0 0</pose>
+          <geometry><box><size>0.12 0.08 0.055</size></box></geometry>
+          <material>
+            <ambient>0.10 0.78 0.75 1</ambient>
+            <diffuse>0.10 0.78 0.75 1</diffuse>
+            <specular>0.30 0.50 0.50 1</specular>
+          </material>
+        </visual>
+        <visual name="part_op1_cap">
+          <pose>0 0 0.0275 0 0 0</pose>
+          <geometry><box><size>0.078 0.052 0.020</size></box></geometry>
+          <material>
+            <ambient>0.12 0.85 0.82 1</ambient>
+            <diffuse>0.12 0.85 0.82 1</diffuse>
+            <specular>0.35 0.55 0.55 1</specular>
+          </material>
+        </visual>
+        <collision name="part_op1_ok_collision">
+          <geometry><box><size>0.12 0.08 0.075</size></box></geometry>
+          <surface>
+            <contact>
+              <collide_bitmask>0x0000</collide_bitmask>
+            </contact>
+          </surface>
+        </collision>
+      </link>
+    </model>
+
+    <!-- Workpiece variant 3: Finished conforming assembly (vivid green, 0.12 x 0.08 x 0.08 m) -->
+    <model name="usine40_part_ok">
+      <static>false</static>
+      <pose>-11.0 -4.0 -5.0 0 0 0</pose>
+      <link name="part_ok_link">
+        <kinematic>true</kinematic>
+        <gravity>false</gravity>
+        <inertial>
+          <mass>0.30</mass>
+          <inertia>
+            <ixx>0.001</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.001</iyy><iyz>0</iyz><izz>0.001</izz>
+          </inertia>
+        </inertial>
+        <visual name="part_ok_base">
+          <pose>0 0 -0.012 0 0 0</pose>
+          <geometry><box><size>0.12 0.08 0.056</size></box></geometry>
+          <material>
+            <ambient>0.12 0.88 0.22 1</ambient>
+            <diffuse>0.12 0.88 0.22 1</diffuse>
+            <specular>0.25 0.55 0.30 1</specular>
+          </material>
+        </visual>
+        <visual name="part_ok_cap">
+          <pose>0 0 0.028 0 0 0</pose>
+          <geometry><box><size>0.086 0.056 0.024</size></box></geometry>
+          <material>
+            <ambient>0.14 0.94 0.24 1</ambient>
+            <diffuse>0.14 0.94 0.24 1</diffuse>
+            <specular>0.30 0.60 0.35 1</specular>
+          </material>
+        </visual>
+        <collision name="part_ok_collision">
+          <geometry><box><size>0.12 0.08 0.08</size></box></geometry>
+          <surface>
+            <contact>
+              <collide_bitmask>0x0000</collide_bitmask>
+            </contact>
+          </surface>
+        </collision>
+      </link>
+    </model>
+
+    <!-- Workpiece variant 4: Defective / misaligned assembly (vivid crimson red + skewed top defect bar, 0.12 x 0.08 x 0.08 m) -->
+    <model name="usine40_part_defect">
+      <static>false</static>
+      <pose>-11.5 -4.0 -5.0 0 0 0</pose>
+      <link name="part_defect_link">
+        <kinematic>true</kinematic>
+        <gravity>false</gravity>
+        <inertial>
+          <mass>0.30</mass>
+          <inertia>
+            <ixx>0.001</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>0.001</iyy><iyz>0</iyz><izz>0.001</izz>
+          </inertia>
+        </inertial>
+        <visual name="part_defect_base">
+          <pose>0 0 -0.012 0 0 0</pose>
+          <geometry><box><size>0.12 0.08 0.056</size></box></geometry>
+          <material>
+            <ambient>0.95 0.12 0.12 1</ambient>
+            <diffuse>0.95 0.12 0.12 1</diffuse>
+            <specular>0.50 0.20 0.20 1</specular>
+          </material>
+        </visual>
+        <visual name="part_defect_skewed_bar">
+          <pose>0.008 -0.006 0.028 0 0 0.45</pose>
+          <geometry><box><size>0.115 0.032 0.024</size></box></geometry>
+          <material>
+            <ambient>0.98 0.08 0.08 1</ambient>
+            <diffuse>0.98 0.08 0.08 1</diffuse>
+            <specular>0.55 0.15 0.15 1</specular>
+          </material>
+        </visual>
+        <collision name="part_defect_collision">
+          <geometry><box><size>0.12 0.08 0.08</size></box></geometry>
+          <surface>
+            <contact>
+              <collide_bitmask>0x0000</collide_bitmask>
+            </contact>
+          </surface>
+        </collision>
+      </link>
+    </model>
+
+    <!-- (h) Simulated Collaborative Human Operator (ISO/TS 15066 speed & separation testing) -->
+    <!-- Parked at (-12.80, 2.00, 0.0); moved to (-12.80, -1.60, 0.0) by cell_safety_supervisor_node -->
+    <model name="usine40_human_operator">
+      <static>false</static>
+      <pose>-12.80 2.00 0.0 0 0 0</pose>
+      <link name="human_operator_link">
+        <kinematic>true</kinematic>
+        <gravity>false</gravity>
+        <inertial>
+          <mass>70.0</mass>
+          <inertia>
+            <ixx>10.0</ixx><ixy>0</ixy><ixz>0</ixz>
+            <iyy>10.0</iyy><iyz>0</iyz><izz>2.0</izz>
+          </inertia>
+        </inertial>
+        <!-- Floor personal safety ring (octagonal hi-vis perimeter at z = 0.008) -->
+        <visual name="operator_safety_ring_0">
+          <pose>0.48 0 0.008 0 0 0</pose>
+          <geometry><box><size>0.05 0.38 0.006</size></box></geometry>
+          <material><ambient>1.00 0.78 0.02 1</ambient><diffuse>1.00 0.78 0.02 1</diffuse></material>
+        </visual>
+        <visual name="operator_safety_ring_1">
+          <pose>-0.48 0 0.008 0 0 0</pose>
+          <geometry><box><size>0.05 0.38 0.006</size></box></geometry>
+          <material><ambient>1.00 0.78 0.02 1</ambient><diffuse>1.00 0.78 0.02 1</diffuse></material>
+        </visual>
+        <visual name="operator_safety_ring_2">
+          <pose>0 0.48 0.008 0 0 0</pose>
+          <geometry><box><size>0.38 0.05 0.006</size></box></geometry>
+          <material><ambient>1.00 0.78 0.02 1</ambient><diffuse>1.00 0.78 0.02 1</diffuse></material>
+        </visual>
+        <visual name="operator_safety_ring_3">
+          <pose>0 -0.48 0.008 0 0 0</pose>
+          <geometry><box><size>0.38 0.05 0.006</size></box></geometry>
+          <material><ambient>1.00 0.78 0.02 1</ambient><diffuse>1.00 0.78 0.02 1</diffuse></material>
+        </visual>
+        <visual name="operator_safety_ring_4">
+          <pose>0.34 0.34 0.008 0 0 0.7854</pose>
+          <geometry><box><size>0.05 0.38 0.006</size></box></geometry>
+          <material><ambient>0.98 0.45 0.02 1</ambient><diffuse>0.98 0.45 0.02 1</diffuse></material>
+        </visual>
+        <visual name="operator_safety_ring_5">
+          <pose>-0.34 0.34 0.008 0 0 -0.7854</pose>
+          <geometry><box><size>0.05 0.38 0.006</size></box></geometry>
+          <material><ambient>0.98 0.45 0.02 1</ambient><diffuse>0.98 0.45 0.02 1</diffuse></material>
+        </visual>
+        <visual name="operator_safety_ring_6">
+          <pose>0.34 -0.34 0.008 0 0 -0.7854</pose>
+          <geometry><box><size>0.05 0.38 0.006</size></box></geometry>
+          <material><ambient>0.98 0.45 0.02 1</ambient><diffuse>0.98 0.45 0.02 1</diffuse></material>
+        </visual>
+        <visual name="operator_safety_ring_7">
+          <pose>-0.34 -0.34 0.008 0 0 0.7854</pose>
+          <geometry><box><size>0.05 0.38 0.006</size></box></geometry>
+          <material><ambient>0.98 0.45 0.02 1</ambient><diffuse>0.98 0.45 0.02 1</diffuse></material>
+        </visual>
+        <!-- Boots & Legs -->
+        <visual name="operator_boot_left">
+          <pose>-0.10 -0.02 0.05 0 0 0</pose>
+          <geometry><box><size>0.10 0.22 0.10</size></box></geometry>
+          <material><ambient>0.12 0.12 0.14 1</ambient><diffuse>0.12 0.12 0.14 1</diffuse></material>
+        </visual>
+        <visual name="operator_boot_right">
+          <pose>0.10 -0.02 0.05 0 0 0</pose>
+          <geometry><box><size>0.10 0.22 0.10</size></box></geometry>
+          <material><ambient>0.12 0.12 0.14 1</ambient><diffuse>0.12 0.12 0.14 1</diffuse></material>
+        </visual>
+        <visual name="operator_leg_left">
+          <pose>-0.10 0 0.46 0 0 0</pose>
+          <geometry><cylinder><radius>0.065</radius><length>0.74</length></cylinder></geometry>
+          <material><ambient>0.14 0.22 0.38 1</ambient><diffuse>0.14 0.22 0.38 1</diffuse></material>
+        </visual>
+        <visual name="operator_leg_right">
+          <pose>0.10 0 0.46 0 0 0</pose>
+          <geometry><cylinder><radius>0.065</radius><length>0.74</length></cylinder></geometry>
+          <material><ambient>0.14 0.22 0.38 1</ambient><diffuse>0.14 0.22 0.38 1</diffuse></material>
+        </visual>
+        <!-- Torso + Hi-Vis Yellow/Orange Safety Vest -->
+        <visual name="operator_torso_vest">
+          <pose>0 0 1.09 0 0 0</pose>
+          <geometry><box><size>0.36 0.22 0.54</size></box></geometry>
+          <material>
+            <ambient>1.00 0.72 0.02 1</ambient>
+            <diffuse>1.00 0.72 0.02 1</diffuse>
+            <specular>0.20 0.20 0.10 1</specular>
+          </material>
+        </visual>
+        <visual name="operator_vest_stripe_lower">
+          <pose>0 0 0.96 0 0 0</pose>
+          <geometry><box><size>0.37 0.23 0.045</size></box></geometry>
+          <material><ambient>0.92 0.94 0.96 1</ambient><diffuse>0.92 0.94 0.96 1</diffuse></material>
+        </visual>
+        <visual name="operator_vest_stripe_upper">
+          <pose>0 0 1.14 0 0 0</pose>
+          <geometry><box><size>0.37 0.23 0.045</size></box></geometry>
+          <material><ambient>0.92 0.94 0.96 1</ambient><diffuse>0.92 0.94 0.96 1</diffuse></material>
+        </visual>
+        <visual name="operator_vest_shoulder_left">
+          <pose>-0.11 0 1.09 0 0 0</pose>
+          <geometry><box><size>0.06 0.232 0.545</size></box></geometry>
+          <material><ambient>0.98 0.42 0.02 1</ambient><diffuse>0.98 0.42 0.02 1</diffuse></material>
+        </visual>
+        <visual name="operator_vest_shoulder_right">
+          <pose>0.11 0 1.09 0 0 0</pose>
+          <geometry><box><size>0.06 0.232 0.545</size></box></geometry>
+          <material><ambient>0.98 0.42 0.02 1</ambient><diffuse>0.98 0.42 0.02 1</diffuse></material>
+        </visual>
+        <!-- Arms -->
+        <visual name="operator_arm_left">
+          <pose>-0.24 0 1.06 0 0 0</pose>
+          <geometry><cylinder><radius>0.052</radius><length>0.52</length></cylinder></geometry>
+          <material><ambient>0.14 0.22 0.38 1</ambient><diffuse>0.14 0.22 0.38 1</diffuse></material>
+        </visual>
+        <visual name="operator_arm_right">
+          <pose>0.24 0 1.06 0 0 0</pose>
+          <geometry><cylinder><radius>0.052</radius><length>0.52</length></cylinder></geometry>
+          <material><ambient>0.14 0.22 0.38 1</ambient><diffuse>0.14 0.22 0.38 1</diffuse></material>
+        </visual>
+        <visual name="operator_hand_left">
+          <pose>-0.24 0 0.78 0 0 0</pose>
+          <geometry><sphere><radius>0.048</radius></sphere></geometry>
+          <material><ambient>0.22 0.24 0.28 1</ambient><diffuse>0.22 0.24 0.28 1</diffuse></material>
+        </visual>
+        <visual name="operator_hand_right">
+          <pose>0.24 0 0.78 0 0 0</pose>
+          <geometry><sphere><radius>0.048</radius></sphere></geometry>
+          <material><ambient>0.22 0.24 0.28 1</ambient><diffuse>0.22 0.24 0.28 1</diffuse></material>
+        </visual>
+        <!-- Neck, Head & Safety Hard Hat -->
+        <visual name="operator_neck">
+          <pose>0 0 1.40 0 0 0</pose>
+          <geometry><cylinder><radius>0.055</radius><length>0.08</length></cylinder></geometry>
+          <material><ambient>0.86 0.70 0.58 1</ambient><diffuse>0.86 0.70 0.58 1</diffuse></material>
+        </visual>
+        <visual name="operator_head">
+          <pose>0 0 1.54 0 0 0</pose>
+          <geometry><sphere><radius>0.115</radius></sphere></geometry>
+          <material><ambient>0.86 0.70 0.58 1</ambient><diffuse>0.86 0.70 0.58 1</diffuse></material>
+        </visual>
+        <visual name="operator_hardhat_dome">
+          <pose>0 0 1.60 0 0 0</pose>
+          <geometry><sphere><radius>0.125</radius></sphere></geometry>
+          <material><ambient>0.98 0.84 0.05 1</ambient><diffuse>0.98 0.84 0.05 1</diffuse></material>
+        </visual>
+        <visual name="operator_hardhat_brim">
+          <pose>0 -0.05 1.59 0 0 0</pose>
+          <geometry><box><size>0.22 0.16 0.015</size></box></geometry>
+          <material><ambient>0.98 0.84 0.05 1</ambient><diffuse>0.98 0.84 0.05 1</diffuse></material>
+        </visual>
+        <collision name="human_operator_collision">
+          <pose>0 0 0.85 0 0 0</pose>
+          <geometry><cylinder><radius>0.28</radius><length>1.70</length></cylinder></geometry>
+          <surface>
+            <contact>
+              <collide_bitmask>0x0000</collide_bitmask>
+            </contact>
+          </surface>
+        </collision>
+      </link>
+    </model>
+
+    <!-- (i) Floor Collaborative Safety Markings (visual-only thin planes at z = 0.004) -->
+    <model name="usine40_floor_markings">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="floor_markings_link">
+        <!-- North collaborative logistics corridor perimeter (X in [-17.20, -8.40], Y in [-2.15, +0.20]) -->
+        <visual name="corridor_north_line">
+          <pose>-12.80 0.20 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>8.80 0.05</size></plane></geometry>
+          <material><ambient>0.96 0.78 0.05 1</ambient><diffuse>0.96 0.78 0.05 1</diffuse></material>
+        </visual>
+        <visual name="corridor_south_line">
+          <pose>-12.80 -2.15 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>8.80 0.05</size></plane></geometry>
+          <material><ambient>0.96 0.78 0.05 1</ambient><diffuse>0.96 0.78 0.05 1</diffuse></material>
+        </visual>
+        <visual name="corridor_west_line">
+          <pose>-17.20 -0.975 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.05 2.40</size></plane></geometry>
+          <material><ambient>0.96 0.78 0.05 1</ambient><diffuse>0.96 0.78 0.05 1</diffuse></material>
+        </visual>
+        <visual name="corridor_east_line">
+          <pose>-8.40 -0.975 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.05 2.40</size></plane></geometry>
+          <material><ambient>0.96 0.78 0.05 1</ambient><diffuse>0.96 0.78 0.05 1</diffuse></material>
+        </visual>
+
+        <!-- Central ISO/TS 15066 collaborative zone + TIAGo standby box around (-12.80, -1.20) -->
+        <visual name="collab_zone_north">
+          <pose>-12.80 -0.65 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.80 0.045</size></plane></geometry>
+          <material><ambient>0.98 0.52 0.04 1</ambient><diffuse>0.98 0.52 0.04 1</diffuse></material>
+        </visual>
+        <visual name="collab_zone_south">
+          <pose>-12.80 -1.95 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.80 0.045</size></plane></geometry>
+          <material><ambient>0.98 0.52 0.04 1</ambient><diffuse>0.98 0.52 0.04 1</diffuse></material>
+        </visual>
+        <visual name="collab_zone_west">
+          <pose>-13.70 -1.30 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 1.345</size></plane></geometry>
+          <material><ambient>0.98 0.52 0.04 1</ambient><diffuse>0.98 0.52 0.04 1</diffuse></material>
+        </visual>
+        <visual name="collab_zone_east">
+          <pose>-11.90 -1.30 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 1.345</size></plane></geometry>
+          <material><ambient>0.98 0.52 0.04 1</ambient><diffuse>0.98 0.52 0.04 1</diffuse></material>
+        </visual>
+
+        <!-- Poste A handoff box around TIAGo Dock @ Poste A (-10.45, -1.85) -->
+        <visual name="poste_a_handoff_north">
+          <pose>-10.45 -1.45 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.10 0.045</size></plane></geometry>
+          <material><ambient>0.08 0.72 0.85 1</ambient><diffuse>0.08 0.72 0.85 1</diffuse></material>
+        </visual>
+        <visual name="poste_a_handoff_south">
+          <pose>-10.45 -2.25 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.10 0.045</size></plane></geometry>
+          <material><ambient>0.08 0.72 0.85 1</ambient><diffuse>0.08 0.72 0.85 1</diffuse></material>
+        </visual>
+        <visual name="poste_a_handoff_west">
+          <pose>-11.00 -1.85 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 0.845</size></plane></geometry>
+          <material><ambient>0.08 0.72 0.85 1</ambient><diffuse>0.08 0.72 0.85 1</diffuse></material>
+        </visual>
+        <visual name="poste_a_handoff_east">
+          <pose>-9.90 -1.85 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 0.845</size></plane></geometry>
+          <material><ambient>0.08 0.72 0.85 1</ambient><diffuse>0.08 0.72 0.85 1</diffuse></material>
+        </visual>
+
+        <!-- Poste B handoff box around TIAGo Dock @ Poste B (-15.10, -1.85) -->
+        <visual name="poste_b_handoff_north">
+          <pose>-15.10 -1.45 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.10 0.045</size></plane></geometry>
+          <material><ambient>0.10 0.78 0.52 1</ambient><diffuse>0.10 0.78 0.52 1</diffuse></material>
+        </visual>
+        <visual name="poste_b_handoff_south">
+          <pose>-15.10 -2.25 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>1.10 0.045</size></plane></geometry>
+          <material><ambient>0.10 0.78 0.52 1</ambient><diffuse>0.10 0.78 0.52 1</diffuse></material>
+        </visual>
+        <visual name="poste_b_handoff_west">
+          <pose>-15.65 -1.85 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 0.845</size></plane></geometry>
+          <material><ambient>0.10 0.78 0.52 1</ambient><diffuse>0.10 0.78 0.52 1</diffuse></material>
+        </visual>
+        <visual name="poste_b_handoff_east">
+          <pose>-14.55 -1.85 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 0.845</size></plane></geometry>
+          <material><ambient>0.10 0.78 0.52 1</ambient><diffuse>0.10 0.78 0.52 1</diffuse></material>
+        </visual>
+
+        <!-- Stock TIAGo dock box at (-9.00, -1.55) -->
+        <visual name="stock_dock_box_south">
+          <pose>-9.00 -1.95 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.90 0.040</size></plane></geometry>
+          <material><ambient>0.15 0.48 0.95 1</ambient><diffuse>0.15 0.48 0.95 1</diffuse></material>
+        </visual>
+        <visual name="stock_dock_box_west">
+          <pose>-9.45 -1.65 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.040 0.64</size></plane></geometry>
+          <material><ambient>0.15 0.48 0.95 1</ambient><diffuse>0.15 0.48 0.95 1</diffuse></material>
+        </visual>
+        <visual name="stock_dock_box_east">
+          <pose>-8.55 -1.65 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.040 0.64</size></plane></geometry>
+          <material><ambient>0.15 0.48 0.95 1</ambient><diffuse>0.15 0.48 0.95 1</diffuse></material>
+        </visual>
+
+        <!-- Expedition TIAGo dock box at (-16.60, -1.55) -->
+        <visual name="expedition_dock_box_south">
+          <pose>-16.60 -1.95 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.90 0.040</size></plane></geometry>
+          <material><ambient>0.14 0.80 0.28 1</ambient><diffuse>0.14 0.80 0.28 1</diffuse></material>
+        </visual>
+        <visual name="expedition_dock_box_west">
+          <pose>-17.05 -1.65 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.040 0.64</size></plane></geometry>
+          <material><ambient>0.14 0.80 0.28 1</ambient><diffuse>0.14 0.80 0.28 1</diffuse></material>
+        </visual>
+        <visual name="expedition_dock_box_east">
+          <pose>-16.15 -1.65 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.040 0.64</size></plane></geometry>
+          <material><ambient>0.14 0.80 0.28 1</ambient><diffuse>0.14 0.80 0.28 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+  </world>
+</sdf>

@@ -1,0 +1,5 @@
+string proposal_id
+bool approve
+---
+bool accepted
+string message

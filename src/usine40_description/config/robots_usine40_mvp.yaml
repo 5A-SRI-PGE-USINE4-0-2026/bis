@@ -1,0 +1,42 @@
+# CDC MVP subset robot configuration for MFJA Room 315 (Poste A HC10DT + TIAGo).
+# Schema matches mfja_robot_control_config/config/robots_room_315_only.yaml.
+robots:
+  - name: kuka1
+    model: kuka_kr6r900sixx
+    x_pose: -10.6366
+    y_pose: -6.0
+    z_pose: 1.0
+    yaw: 3.14
+    enabled: false
+
+  - name: staubli1
+    model: staubli_tx2_60l
+    x_pose: -15.1622
+    y_pose: -6.0
+    z_pose: 1.0
+    yaw: 1.57
+    enabled: false
+
+  - name: yaskawa_hc10_1
+    model: yaskawa_hc10
+    x_pose: -15.1622
+    y_pose: -3.0
+    z_pose: 0.62
+    yaw: 1.57
+    enabled: false
+
+  - name: yaskawa_hc10dt_1
+    model: yaskawa_hc10dt
+    x_pose: -10.4366
+    y_pose: -3.0
+    z_pose: 0.62
+    yaw: 1.57
+    enabled: true
+
+  - name: tiago1
+    model: tiago_with_arm
+    x_pose: -12.80
+    y_pose: -1.20
+    z_pose: 0.0
+    yaw: -1.5708
+    enabled: true

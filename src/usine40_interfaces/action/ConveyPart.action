@@ -1,0 +1,11 @@
+string route
+string part_id
+float32 speed_mps
+---
+bool success
+string message
+float32 duration_sec
+---
+string current_rail
+string current_segment
+float32 progress

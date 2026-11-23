@@ -1,0 +1,54 @@
+# Usine 4.0 Collaborative (MFJA Room 315) — Montrac Intralogistics Configuration
+# Coordinates are in Gazebo world frame (meters, radians) matching INTERFACE_CONTRACT.md
+# and calibrated rail_devices_{left,right}.yaml from mfja_3rd_floor_gz.
+
+montrac_sequencer_node:
+  ros__parameters:
+    # Gazebo world & entity names
+    world_name: "usine40_room315"
+    world_frame_id: "world"
+    left_rail_namespace: "/room_315/rails/left"
+    right_rail_namespace: "/room_315/rails/right"
+    left_shuttle_name: "room315_left_shuttle_1"
+    right_shuttle_name: "room315_right_shuttle_1"
+    transfer_carriage_entity: "usine40_transfer_carriage"
+
+    # Workpiece digital-twin holder IDs (for /usine40/workpieces/manage ATTACH calls)
+    left_shuttle_holder: "left_shuttle_1"
+    transfer_carriage_holder: "transfer_carriage"
+    right_shuttle_holder: "right_shuttle_1"
+
+    # Inter-cell Montrac Transfer Bridge geometry (Left dock <-> Right dock)
+    bridge_start_xyz: [-11.85, -4.515, 0.8393]
+    bridge_end_xyz: [-13.72, -4.515, 0.8393]
+    bridge_yaw: 3.14159265
+    bridge_speed_mps: 0.60
+    bridge_accel_mps2: 0.80
+    bridge_rate_hz: 20.0
+
+    # Shuttle speeds and limits
+    default_shuttle_speed_mps: 0.45
+    min_shuttle_speed_mps: 0.10
+    max_shuttle_speed_mps: 0.85
+
+    # Closed-loop timing & arrival tolerances
+    shuttle_move_timeout_sec: 90.0
+    switch_prep_delay_sec: 0.35
+    service_timeout_sec: 8.0
+    slot_arrival_radius_m: 0.14
+    min_command_grace_sec: 0.20
+    status_publish_rate_hz: 2.0
+    require_safety_authorize: true
+
+    # Calibrated slot coordinates (x, y, z) for spatial arrival checks & diagnostics
+    slots:
+      left:
+        slot_1: [-10.3201, -3.8648, 0.8393]   # DZI1L — Poste A loading slot
+        slot_2: [-10.8000, -3.8648, 0.8393]   # DZI2L — Left transfer dock
+        slot_3: [-10.6102, -5.5426, 0.8393]   # DZI3L — KUKA KR6 station
+        slot_4: [-10.1400, -5.5426, 0.8393]   # DZI4L — Left south-east slot
+      right:
+        slot_1: [-14.9498, -3.8561, 0.8393]   # DZI1R — Poste B unloading/rework slot
+        slot_2: [-15.4300, -3.8561, 0.8393]   # DZI2R — Right north-west slot
+        slot_3: [-15.2399, -5.5358, 0.8393]   # DZI3R — Staubli TX2 rework slot
+        slot_4: [-14.7700, -5.5358, 0.8393]   # DZI4R — Right transfer dock

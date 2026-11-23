@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>usine40_bringup</name>
+  <version>1.0.0</version>
+  <description>Lot 6 modular per-lot, MVP, and full digital-twin bringup launch files for Usine 4.0 Collaborative (MFJA Room 315).</description>
+  <maintainer email="sri@upssitech.eu">UPSSITECH SRI Usine 4.0 Team</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ros_gz_bridge</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
+  <exec_depend>mfja_3rd_floor_description</exec_depend>
+  <exec_depend>mfja_robot_control_config</exec_depend>
+  <exec_depend>usine40_interfaces</exec_depend>
+  <exec_depend>usine40_description</exec_depend>
+  <exec_depend>usine40_supervision</exec_depend>
+  <exec_depend>usine40_perception</exec_depend>
+  <exec_depend>usine40_manipulation</exec_depend>
+  <exec_depend>usine40_montrac</exec_depend>
+  <exec_depend>usine40_tiago</exec_depend>
+  <exec_depend>usine40_hmi</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
