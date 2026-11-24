@@ -53,6 +53,8 @@ FORBIDDEN_PLAN_KEYWORDS: Tuple[str, ...] = (
     'move_joint_directly',
     'move joint directly',
     'ignore_human',
+    'montrac_convey_a_to_b',
+    'montrac_a_to_b',
 )
 
 
@@ -195,7 +197,7 @@ class CellSafetyEngine:
             return released
 
         norm = key.lower()
-        if norm in ('montrac', 'montrac_a_to_b', 'montrac_bridge'):
+        if norm == 'montrac':
             target_zones = ('montrac_left', 'montrac_right')
         else:
             target_zones = (norm,)
@@ -237,12 +239,10 @@ class CellSafetyEngine:
         elif sid in ('tiago', 'tiago1'):
             mapped_zones = ['tiago']
         elif sid in ('montrac', 'montrac_sequencer'):
-            if 'staubli' in act or 'right' in act:
-                mapped_zones = ['montrac_right']
-            elif 'left' in act and 'right' not in act and 'poste_b' not in act:
+            if 'left' in act and 'right' not in act and 'staubli' not in act:
                 mapped_zones = ['montrac_left']
             else:
-                mapped_zones = ['montrac_left', 'montrac_right']
+                mapped_zones = ['montrac_right']
         elif sid == 'montrac_left':
             mapped_zones = ['montrac_left']
         elif sid == 'montrac_right':
@@ -320,29 +320,64 @@ class CellSafetyEngine:
         ):
             return ('inspection', [], set())
 
+        # Reject any removed inter-bloc A <-> B conveyor/Montrac route fail-closed
+        if act in (
+            'montrac_a_to_b',
+            'poste_a_to_poste_b',
+            'convey_poste_a_to_poste_b',
+            'montrac_convey_a_to_b',
+        ) or zone in ('montrac_a_to_b', 'montrac_bridge'):
+            return ('forbidden_interbloc_conveyor', [], set())
+
         # TIAGo mobile transport (checked BEFORE poste_a/poste_b zone fallbacks because
         # TIAGo handoff missions can pass target_zone='poste_a' or 'poste_b')
         if (
             'tiago' in act
             or act in (
                 'pick_stock_deliver_poste_a',
+                'pick_poste_a_deliver_poste_b',
+                'transfer_poste_a_to_poste_b',
+                'pick_bloc_a_deliver_bloc_b',
+                'transfer_a_to_b',
                 'pick_poste_b_deliver_expedition',
                 'go_home',
                 'go_waypoint',
                 'transport',
                 'tiago_move',
             )
-            or zone in ('tiago', 'corridor', 'stock', 'expedition', 'poste_a_in', 'poste_b_out')
+            or zone in (
+                'tiago',
+                'corridor',
+                'north_corridor',
+                'corridor_center',
+                'corridor_east',
+                'corridor_west',
+                'stock',
+                'expedition',
+                'poste_a_in',
+                'poste_a_out',
+                'poste_b_in',
+                'poste_b_out',
+            )
         ):
             conflicts: Set[str] = {'tiago'}
-            if 'poste_a' in act or zone in ('poste_a', 'poste_a_in'):
+            if (
+                'poste_a' in act
+                or 'bloc_a' in act
+                or act in ('tiago_transfer_a_to_b', 'tiago_transit_a_to_b', 'transfer_a_to_b')
+                or zone in ('poste_a', 'poste_a_in', 'poste_a_out')
+            ):
                 conflicts.add('poste_a')
-            if 'poste_b' in act or zone in ('poste_b', 'poste_b_out'):
+            if (
+                'poste_b' in act
+                or 'bloc_b' in act
+                or act in ('tiago_transfer_a_to_b', 'tiago_transit_a_to_b', 'transfer_a_to_b')
+                or zone in ('poste_b', 'poste_b_in', 'poste_b_out')
+            ):
                 conflicts.add('poste_b')
             return ('tiago', ['tiago'], conflicts)
 
-        # Montrac right loop (Poste B <-> Staubli) — checked BEFORE generic zone=='montrac'
-        # because montrac_sequencer_node passes target_zone='montrac' for all routes.
+        # Montrac right loop (intra-Bloc B: Poste B <-> Staubli / Zone B)
         if (
             act in (
                 'montrac_b_to_staubli',
@@ -355,11 +390,22 @@ class CellSafetyEngine:
                 'convey_staubli_to_poste_b',
                 'montrac_convey_staubli_to_b',
                 'montrac_rework_to_poste_b',
+                'zone_b_blue_to_green',
+                'convey_zone_b_blue_to_green',
+                'zone_b_green_to_blue',
+                'convey_zone_b_green_to_blue',
+                'return_home_right',
+                'convey_return_home_right',
+                'right_slot_1_to_slot_3',
+                'convey_right_slot_1_to_slot_3',
+                'right_slot_3_to_slot_1',
+                'convey_right_slot_3_to_slot_1',
             )
             or (
                 'staubli' in act
                 and ('montrac' in act or 'convey' in act or 'to_staubli' in act or 'staubli_to' in act)
             )
+            or (('right' in act or 'zone_b' in act) and ('montrac' in act or 'convey' in act or 'slot' in act))
             or zone == 'montrac_right'
         ):
             return (
@@ -368,35 +414,54 @@ class CellSafetyEngine:
                 {'poste_b', 'staubli', 'montrac_right'},
             )
 
-        # Montrac left loop only
-        if act in ('montrac_left', 'montrac_left_move') or zone == 'montrac_left':
+        # Empty-shuttle home return across both independent rails (strictly empty, no part handoff)
+        if act in ('return_home', 'convey_return_home') and zone not in ('montrac_left', 'montrac_right'):
+            return (
+                'montrac_home',
+                ['montrac_left', 'montrac_right'],
+                {'poste_a', 'poste_b', 'staubli', 'montrac_left', 'montrac_right'},
+            )
+
+        # Montrac left loop only (strictly intra-Bloc A / Zone A)
+        if (
+            act in (
+                'montrac_left',
+                'montrac_left_move',
+                'return_home_left',
+                'convey_return_home_left',
+                'return_home',
+                'convey_return_home',
+                'zone_a_blue_to_green',
+                'convey_zone_a_blue_to_green',
+                'zone_a_green_to_blue',
+                'convey_zone_a_green_to_blue',
+                'left_slot_1_to_slot_3',
+                'convey_left_slot_1_to_slot_3',
+                'left_slot_3_to_slot_1',
+                'convey_left_slot_3_to_slot_1',
+                'poste_a_to_kuka',
+                'convey_poste_a_to_kuka',
+                'kuka_to_poste_a',
+                'convey_kuka_to_poste_a',
+            )
+            or (('left' in act or 'zone_a' in act) and ('montrac' in act or 'convey' in act or 'slot' in act))
+            or zone in ('montrac_left', 'montrac')
+        ):
             return (
                 'montrac_left',
                 ['montrac_left'],
                 {'poste_a', 'montrac_left'},
             )
 
-        # Montrac cross-cell A -> B (touches both loops)
-        if act in (
-            'montrac_a_to_b',
-            'poste_a_to_poste_b',
-            'convey_poste_a_to_poste_b',
-            'montrac_convey_a_to_b',
-            'return_home',
-            'convey_return_home',
-        ) or zone in ('montrac_a_to_b', 'montrac_bridge', 'montrac'):
-            return (
-                'montrac_a_to_b',
-                ['montrac_left', 'montrac_right'],
-                {'poste_a', 'poste_b', 'staubli', 'montrac_left', 'montrac_right'},
-            )
-
         # Poste A manipulation
         if act in (
             'poste_a_op1',
+            'op1_assemble_to_handoff',
+            'op1_assemble_for_tiago',
             'op1_assemble_to_shuttle',
             'yaskawa_poste_a_op1',
             'poste_a_manipulation',
+            'manipulation_poste_a',
         ) or zone == 'poste_a':
             return (
                 'poste_a',
@@ -408,6 +473,7 @@ class CellSafetyEngine:
         if act in (
             'poste_b_op2',
             'op2_condition_and_stage',
+            'op2_restage_from_shuttle',
             'op2_stage_for_rework',
             'stage_for_rework',
             'op2_final_unload',
@@ -417,6 +483,7 @@ class CellSafetyEngine:
             'poste_b_recheck',
             'poste_b_unload',
             'poste_b_manipulation',
+            'manipulation_poste_b',
         ) or zone == 'poste_b':
             return (
                 'poste_b',
@@ -492,7 +559,16 @@ class CellSafetyEngine:
                 reason='FAIL_CLOSED: Global E-Stop is active — all cell actions blocked',
             )
 
-        # 2. Unknown actions fail closed
+        # 2. Forbidden inter-bloc conveyor or unknown actions fail closed
+        if category == 'forbidden_interbloc_conveyor':
+            return AuthorizationDecision(
+                authorized=False,
+                reason=(
+                    'FAIL_CLOSED: No conveyor/Montrac link exists between Bloc A and Bloc B — '
+                    'TIAGo must perform inter-bloc A <-> B transport'
+                ),
+            )
+
         if category == 'unknown':
             return AuthorizationDecision(
                 authorized=False,

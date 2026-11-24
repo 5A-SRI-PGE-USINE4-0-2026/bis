@@ -7,7 +7,6 @@ Subscribes:
   - /usine40/tiago/world_pose           (geometry_msgs/msg/PoseStamped)
   - /room_315/rails/left/shuttles/state (mfja_rail_interfaces/msg/ShuttleState)
   - /room_315/rails/right/shuttles/state (mfja_rail_interfaces/msg/ShuttleState)
-  - /usine40/montrac/bridge_pose        (geometry_msgs/msg/PoseStamped)
 
 Publishes:
   - /usine40/workpieces/states          (std_msgs/msg/String, JSON array, 10 Hz)
@@ -62,7 +61,6 @@ class WorkpieceTwinManagerNode(Node):
         self.declare_parameter('defect_yaw_offset_rad', 0.45)
         self.declare_parameter('tiago_carry_offset', [0.38, 0.0, 0.88])
         self.declare_parameter('shuttle_z_offset', 0.06)
-        self.declare_parameter('bridge_z_offset', 0.06)
         self.declare_parameter('variant_raw_model', 'usine40_part_raw')
         self.declare_parameter('variant_op1_ok_model', 'usine40_part_op1_ok')
         self.declare_parameter('variant_ok_model', 'usine40_part_ok')
@@ -73,7 +71,6 @@ class WorkpieceTwinManagerNode(Node):
         self.declare_parameter('right_shuttle_state_topic', '/room_315/rails/right/shuttles/state')
         self.declare_parameter('left_shuttle_pose_topic', '/room_315/rails/left/shuttles/pose_cmd')
         self.declare_parameter('right_shuttle_pose_topic', '/room_315/rails/right/shuttles/pose_cmd')
-        self.declare_parameter('montrac_bridge_pose_topic', '/usine40/montrac/bridge_pose')
 
         anchors: Dict[str, list[float]] = {}
         for anchor_name, default_pose in DEFAULT_ANCHORS.items():
@@ -98,7 +95,6 @@ class WorkpieceTwinManagerNode(Node):
             defect_yaw_offset_rad=float(self.get_parameter('defect_yaw_offset_rad').value),
             tiago_carry_offset=list(self.get_parameter('tiago_carry_offset').value),
             shuttle_z_offset=float(self.get_parameter('shuttle_z_offset').value),
-            bridge_z_offset=float(self.get_parameter('bridge_z_offset').value),
         )
 
         # Gazebo set_pose client + per-entity throttle/in-flight guard
@@ -152,13 +148,6 @@ class WorkpieceTwinManagerNode(Node):
             ShuttleState,
             str(self.get_parameter('right_shuttle_state_topic').value),
             self._on_right_shuttle,
-            10,
-            callback_group=self._cb_group,
-        )
-        self.create_subscription(
-            PoseStamped,
-            str(self.get_parameter('montrac_bridge_pose_topic').value),
-            self._on_bridge_pose,
             10,
             callback_group=self._cb_group,
         )
@@ -251,13 +240,6 @@ class WorkpieceTwinManagerNode(Node):
         with self._lock:
             if not self._has_right_pose_cmd:
                 self._engine.update_right_shuttle_pose(msg.x, msg.y, msg.z, msg.yaw)
-
-    def _on_bridge_pose(self, msg: PoseStamped) -> None:
-        p = msg.pose.position
-        q = msg.pose.orientation
-        yaw = yaw_from_quaternion(q.x, q.y, q.z, q.w)
-        with self._lock:
-            self._engine.update_bridge_pose(p.x, p.y, p.z, yaw)
 
     # ------------------------------------------------------------------
     # Service callback

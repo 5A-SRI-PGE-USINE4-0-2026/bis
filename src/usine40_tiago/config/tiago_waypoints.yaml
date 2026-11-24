@@ -1,13 +1,16 @@
 # Usine 4.0 Collaborative (MFJA Room 315) — TIAGo Autonomous Logistics Configuration
-# Coordinates are in Gazebo world frame (meters, radians) matching INTERFACE_CONTRACT.md.
-# All waypoints lie strictly within the collision-free north logistics corridor Y in [-1.95, -1.10].
+# Coordinates are in Gazebo world frame (meters, radians).
+# TIAGo is the exclusive mobile transporter connecting Stock, Bloc A (Poste A), Bloc B (Poste B),
+# and Expedition via the collision-free north logistics corridor Y in [-1.95, -1.10].
 # All arm/torso/head postures strictly satisfy TIAGO_WITH_ARM_JOINT_LIMITS from robot_joint_command.py.
 
 tiago_logistics_node:
   ros__parameters:
-    # Spawn pose (x, y, z, yaw) used to transform /tiago1/odom into world coordinates
+    # Gazebo world & spawn pose (x, y, z, yaw) used to transform /tiago1/odom into world coordinates
+    world_name: "usine40_room315"
     spawn_pose: [-12.80, -1.20, 0.0, -1.5708]
     world_frame_id: "world"
+    carry_offset: [0.38, 0.0, 0.88]
 
     # Upstream TIAGo topics (mfja_3rd_floor_gz)
     odom_topic: "/tiago1/odom"
@@ -43,8 +46,10 @@ tiago_logistics_node:
       corridor_east: [-9.50, -1.65, 0.0]
       stock: [-9.00, -1.75, 1.5708]
       poste_a: [-10.45, -1.85, -1.5708]
+      poste_a_out: [-10.45, -1.85, -1.5708]
       corridor_center: [-12.80, -1.55, 3.1416]
       poste_b: [-15.10, -1.85, -1.5708]
+      poste_b_in: [-15.10, -1.85, -1.5708]
       corridor_west: [-16.10, -1.65, 3.1416]
       expedition: [-16.60, -1.75, 1.5708]
 

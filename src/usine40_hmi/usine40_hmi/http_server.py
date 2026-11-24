@@ -52,9 +52,19 @@ class _Usine40HttpServer(ThreadingHTTPServer):
         self.state_store = state_store
         self.callbacks = callbacks
         self.static_dir = Path(static_dir)
+        self.react_dist_dir = self._discover_react_dist(Path(static_dir))
         self.mjpeg_fps = max(1.0, min(30.0, float(mjpeg_fps)))
         self.stop_event = threading.Event()
         super().__init__(server_address, Usine40RequestHandler)
+
+    @staticmethod
+    def _discover_react_dist(static_dir: Path) -> Path:
+        here = Path(__file__).resolve()
+        for parent in [static_dir, *here.parents]:
+            cand = parent / 'dist'
+            if (cand / 'index.html').is_file():
+                return cand
+        return here.parents[3] / 'dist' if len(here.parents) > 3 else static_dir / 'dist'
 
 
 class Usine40RequestHandler(BaseHTTPRequestHandler):
@@ -186,6 +196,41 @@ class Usine40RequestHandler(BaseHTTPRequestHandler):
         if path in ('/', '/index.html'):
             self._serve_index()
             return
+
+        if path in ('/ihm', '/ihm/', '/ihm/index.html'):
+            react_index = server.react_dist_dir / 'index.html'
+            if react_index.is_file():
+                self._send_bytes(HTTPStatus.OK, 'text/html; charset=utf-8', react_index.read_bytes())
+                return
+
+        if path == '/config.json':
+            for cfg_cand in (
+                server.react_dist_dir / 'config.json',
+                server.react_dist_dir.parent / 'public' / 'config.json',
+            ):
+                if cfg_cand.is_file():
+                    self._send_bytes(
+                        HTTPStatus.OK, 'application/json; charset=utf-8', cfg_cand.read_bytes()
+                    )
+                    return
+
+        if path.startswith('/assets/'):
+            rel = path.lstrip('/')
+            asset_path = (server.react_dist_dir / rel).resolve()
+            if (
+                server.react_dist_dir.resolve() in asset_path.parents
+                and asset_path.is_file()
+            ):
+                ext = asset_path.suffix.lower()
+                mime = {
+                    '.js': 'application/javascript; charset=utf-8',
+                    '.css': 'text/css; charset=utf-8',
+                    '.svg': 'image/svg+xml',
+                    '.json': 'application/json; charset=utf-8',
+                    '.png': 'image/png',
+                }.get(ext, 'application/octet-stream')
+                self._send_bytes(HTTPStatus.OK, mime, asset_path.read_bytes())
+                return
 
         if path == '/api/health':
             snap = server.state_store.snapshot()

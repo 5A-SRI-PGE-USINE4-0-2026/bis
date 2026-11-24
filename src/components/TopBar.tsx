@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, Cpu, Eye, ShieldCheck } from 'lucide-react';
+import { Activity, Cpu, OctagonAlert, ShieldCheck, UserCheck, Zap } from 'lucide-react';
 import type { ConnectionState, TelemetrySourceMode } from '../types/cell';
 
 export type ActiveTab = 'cell' | 'supervisor' | 'ros';
@@ -9,6 +9,11 @@ interface TopBarProps {
   onSelectTab: (tab: ActiveTab) => void;
   sourceMode: TelemetrySourceMode;
   connectionState: ConnectionState;
+  simConnected: boolean;
+  estopActive: boolean;
+  humanInZone: boolean;
+  onToggleEstop: () => void;
+  onToggleHuman: () => void;
   timestamp: string;
 }
 
@@ -17,6 +22,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectTab,
   sourceMode,
   connectionState,
+  simConnected,
+  estopActive,
+  humanInZone,
+  onToggleEstop,
+  onToggleHuman,
   timestamp,
 }) => {
   const sourcePillClass =
@@ -30,15 +40,23 @@ export const TopBar: React.FC<TopBarProps> = ({
     sourceMode === 'demo'
       ? 'Démo locale'
       : connectionState === 'connected'
-        ? 'ROS 2 connecté'
+        ? simConnected
+          ? 'Simulation ROS 2 Live'
+          : 'Orchestrateur connecté'
         : connectionState === 'connecting'
           ? 'Connexion...'
-          : 'ROS 2 hors ligne';
+          : 'Orchestrateur hors ligne';
+
+  const canCommand = sourceMode === 'rosbridge' && connectionState === 'connected';
 
   return (
     <header className="top-bar">
       <div className="brand-block">
-        <h1 className="brand-title">Salle 315 MFJA</h1>
+        <h1 className="brand-title">Salle 315 MFJA · Usine 4.0</h1>
+        <span className="readonly-tag" title="Liaison exclusive Bloc A ↔ Bloc B assurée par TIAGo">
+          <Zap size={13} aria-hidden="true" />
+          Lien A↔B : TIAGo exclusif
+        </span>
       </div>
 
       <nav className="top-nav" aria-label="Navigation">
@@ -58,7 +76,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={() => onSelectTab('supervisor')}
         >
           <ShieldCheck size={15} aria-hidden="true" />
-          Superviseur
+          Superviseur &amp; L8
         </button>
         <button
           type="button"
@@ -72,10 +90,28 @@ export const TopBar: React.FC<TopBarProps> = ({
       </nav>
 
       <div className="top-status-cluster">
-        <span className="readonly-tag" title="Pilotage exclusif par l’orchestrateur L1">
-          <Eye size={13} aria-hidden="true" />
-          Lecture seule
-        </span>
+        <button
+          type="button"
+          className={`top-ctrl-btn ${humanInZone ? 'warning' : ''}`}
+          disabled={!canCommand}
+          onClick={onToggleHuman}
+          title="Simuler présence opérateur collaboratif ISO/TS 15066"
+        >
+          <UserCheck size={13} aria-hidden="true" />
+          Opérateur : {humanInZone ? 'EN ZONE' : 'ABSENT'}
+        </button>
+
+        <button
+          type="button"
+          className={`top-ctrl-btn estop ${estopActive ? 'latched' : ''}`}
+          disabled={!canCommand}
+          onClick={onToggleEstop}
+          title="Commande bidirectionnelle d'arrêt d'urgence (/usine40/safety/estop)"
+        >
+          <OctagonAlert size={13} aria-hidden="true" />
+          {estopActive ? 'DÉVERROUILLER E-STOP' : "ARRÊT D'URGENCE"}
+        </button>
+
         <span className={sourcePillClass}>
           <span className="status-dot" aria-hidden="true" />
           {sourceLabel}

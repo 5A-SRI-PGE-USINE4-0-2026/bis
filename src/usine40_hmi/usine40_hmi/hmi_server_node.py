@@ -44,7 +44,7 @@ def _build_ros_node_class():
 
     from geometry_msgs.msg import PoseStamped
     from mfja_rail_interfaces.msg import ShuttleState
-    from sensor_msgs.msg import Image
+    from sensor_msgs.msg import Image, JointState
     from std_msgs.msg import String
     from std_srvs.srv import SetBool, Trigger
     from usine40_interfaces.msg import (
@@ -154,10 +154,24 @@ def _build_ros_node_class():
                 callback_group=self._cb_group,
             )
             self.create_subscription(
-                PoseStamped,
-                '/usine40/montrac/bridge_pose',
-                lambda msg: self._on_pose('bridge', msg),
-                10,
+                JointState,
+                '/yaskawa_hc10dt_1/joint_states',
+                lambda msg: self._state_store.update_robot_joints('poste_a', list(msg.position)),
+                sensor_qos,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                JointState,
+                '/yaskawa_hc10_1/joint_states',
+                lambda msg: self._state_store.update_robot_joints('poste_b', list(msg.position)),
+                sensor_qos,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                JointState,
+                '/staubli1/joint_states',
+                lambda msg: self._state_store.update_robot_joints('staubli', list(msg.position)),
+                sensor_qos,
                 callback_group=self._cb_group,
             )
             self._shuttle_world_poses: Dict[str, Dict[str, float]] = {}

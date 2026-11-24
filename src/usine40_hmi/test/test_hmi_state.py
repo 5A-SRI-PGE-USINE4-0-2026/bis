@@ -65,6 +65,24 @@ class TestHmiStateStore(unittest.TestCase):
         self.assertEqual(len(snap['active_plan']), 2)
         self.assertEqual(snap['active_plan'][1]['status'], 'active')
 
+        # Also supports production_orchestrator_node schema (action_name + completed_steps)
+        store.update_kpi({
+            'line_state': 'RUNNING',
+            'active_plan_json': json.dumps({
+                'steps': [
+                    {'index': 0, 'action_name': 'tiago_deliver_poste_a', 'duration': 8.0},
+                    {'index': 1, 'action_name': 'tiago_transfer_a_to_b', 'duration': 10.0},
+                ],
+                'completed_steps': 1,
+                'total_steps': 2,
+            }),
+        })
+        parsed_plan = store.snapshot()['active_plan']
+        self.assertEqual(parsed_plan[0]['action'], 'tiago_deliver_poste_a')
+        self.assertEqual(parsed_plan[0]['status'], 'done')
+        self.assertEqual(parsed_plan[1]['action'], 'tiago_transfer_a_to_b')
+        self.assertEqual(parsed_plan[1]['status'], 'active')
+
         # Malformed plan JSON must never crash
         store.update_kpi({'active_plan_json': '{not-valid-json'})
         self.assertEqual(store.snapshot()['active_plan'], [])
@@ -83,7 +101,7 @@ class TestHmiStateStore(unittest.TestCase):
         self.assertAlmostEqual(yaw, math.pi / 2.0, places=4)
         store.update_pose('tiago', -10.45, -1.85, 0.0, -math.pi / 2.0)
         store.update_pose('human', -12.80, -1.60, 0.0, 0.0)
-        store.update_pose('bridge', -12.70, -4.515, 0.8393, 0.0)
+        store.update_robot_joints('poste_a', [0.0, -0.5, 1.0, 0.0, -0.8, 0.2])
         store.update_shuttle_state('left', {
             'name': 'L1',
             'mode': 'MOVING',
@@ -112,7 +130,9 @@ class TestHmiStateStore(unittest.TestCase):
         self.assertTrue(snap['safety']['human_in_collab_zone'])
         self.assertAlmostEqual(snap['safety']['tiago_speed_scale'], 0.35, places=2)
         self.assertAlmostEqual(snap['tiago_pose']['x'], -10.45, places=2)
-        self.assertAlmostEqual(snap['bridge_pose']['x'], -12.70, places=2)
+        self.assertNotIn('bridge_pose', snap)
+        self.assertEqual(snap['inter_bloc_link'], 'tiago')
+        self.assertEqual(len(snap['robot_joints']['poste_a']['joints_deg']), 6)
         self.assertEqual(snap['shuttles']['left']['mode'], 'MOVING')
         self.assertEqual(len(snap['workpieces']), 1)
         self.assertFalse(snap['inspections']['poste_b']['conforming'])
@@ -267,6 +287,9 @@ class TestHmiHttpServer(unittest.TestCase):
         self.assertIn('Usine 4.0 Collaborative', text)
         self.assertIn('Synoptique Temps Réel', text)
         self.assertIn('PlanSys2', text)
+        self.assertIn('LIAISON INTER-BLOCS TIAGo', text)
+        self.assertNotIn('montracBridge', text)
+        self.assertNotIn('PONT INTER-CELLULES', text)
 
         status, _, body = self._get('/api/health')
         self.assertEqual(status, 200)
@@ -278,6 +301,15 @@ class TestHmiHttpServer(unittest.TestCase):
         self.assertIn('kpi', state)
         self.assertIn('safety', state)
         self.assertIn('traceability', state)
+        self.assertNotIn('bridge_pose', state)
+        self.assertEqual(state['inter_bloc_link'], 'tiago')
+
+        status, ctype, cfg_raw = self._get('/config.json')
+        self.assertEqual(status, 200)
+        self.assertIn('application/json', ctype)
+        cfg = json.loads(cfg_raw.decode('utf-8'))
+        self.assertEqual(cfg['rosbridgeUrl'], 'ws://localhost:9090')
+        self.assertFalse(cfg['readOnly'])
 
     def test_camera_jpeg_and_mjpeg_endpoints(self) -> None:
         for cam in ('poste_a', 'poste_b'):

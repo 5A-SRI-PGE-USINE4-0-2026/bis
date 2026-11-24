@@ -13,9 +13,10 @@ Publishes:
 Subscribes:
   - /usine40/safety/status             (usine40_interfaces/msg/SafetyStatus)
 
-Orchestrates end-to-end production across TIAGo, ZED 2 Perception, Yaskawa Poste A/B,
-Montrac Intralogistics, and Staubli TX2 dynamic rework replanning with strict
-fail-closed safety authorization, pause, and E-Stop handling at every step.
+Orchestrates end-to-end production across TIAGo (Stock -> Poste A, exclusive
+Poste A -> Poste B inter-bloc transfer, and Poste B -> Expedition), ZED 2 Perception,
+Yaskawa Poste A/B, and intra-Bloc-B Montrac + Staubli TX2 dynamic rework replanning
+with strict fail-closed safety authorization, pause, and E-Stop handling at every step.
 """
 
 from __future__ import annotations
@@ -69,6 +70,7 @@ class ProductionOrchestratorNode(Node):
         self.declare_parameter('pddl_domain_path', '')
         self.declare_parameter('popf_binary_path', '')
         self.declare_parameter('popf_timeout_sec', 8.0)
+        self.declare_parameter('tiago_a_to_b_mission', 'PICK_POSTE_A_DELIVER_POSTE_B')
         self.declare_parameter('montrac_speed_mps', 0.45)
         self.declare_parameter('manipulation_speed_scale', 1.0)
         self.declare_parameter('camera_settle_sec', 0.35)
@@ -79,6 +81,7 @@ class ProductionOrchestratorNode(Node):
         self.declare_parameter('poll_interval_sec', 0.25)
         self.declare_parameter('max_batch_quantity', 20)
 
+        self._tiago_a_to_b_mission = str(self.get_parameter('tiago_a_to_b_mission').value).strip()
         self._montrac_speed_mps = float(self.get_parameter('montrac_speed_mps').value)
         self._manip_speed_scale = float(self.get_parameter('manipulation_speed_scale').value)
         self._camera_settle_sec = float(self.get_parameter('camera_settle_sec').value)
@@ -799,26 +802,26 @@ class ProductionOrchestratorNode(Node):
                 },
             )
 
-        # 5. Yaskawa HC10DT Poste A Op1
+        # 5. Yaskawa HC10DT Poste A Op1 (stages assembled part at poste_a_out for TIAGo)
         def _poste_a_op1():
             goal = ExecuteManipulation.Goal()
             goal.station_id = 'poste_a'
-            goal.operation = 'OP1_ASSEMBLE_TO_SHUTTLE'
+            goal.operation = 'OP1_ASSEMBLE_TO_HANDOFF'
             goal.part_id = part_id
             goal.speed_scale = float(self._manip_speed_scale)
             return self._call_action_sync(
                 self._poste_a_client, goal, '/usine40/manipulation/poste_a/execute'
             )
 
-        _pub_prog(0.35, 'yaskawa_poste_a_op1', 'Poste A HC10DT executing Op1 assembly')
+        _pub_prog(0.35, 'yaskawa_poste_a_op1', 'Poste A HC10DT executing Op1 assembly -> TIAGo handoff')
         self._execute_authorized_step(
             action_type='poste_a_op1',
             target_zone='poste_a',
             part_id=part_id,
-            step_description=f'[{part_id}] Poste A (HC10DT) Op1 assembly -> Left slot_1',
+            step_description=f'[{part_id}] Poste A (HC10DT) Op1 assembly -> poste_a_out',
             execute_fn=_poste_a_op1,
         )
-        self._manage_workpiece('MARK_OP1_DONE', part_id, batch_id, holder='left_shuttle', stage='OP1_DONE')
+        self._manage_workpiece('MARK_OP1_DONE', part_id, batch_id, holder='poste_a_out', stage='OP1_DONE')
         self._advance_plan_step('yaskawa_poste_a_op1')
         self._emit_trace('POSTE_A_OP1_DONE', part_id=part_id, station_id='poste_a')
 
@@ -841,27 +844,27 @@ class ProductionOrchestratorNode(Node):
                 },
             )
 
-        # 7. Montrac convey Poste A -> Poste B
-        def _montrac_a_to_b():
-            goal = ConveyPart.Goal()
-            goal.route = 'POSTE_A_TO_POSTE_B'
+        # 7. TIAGo inter-bloc transfer Bloc A (poste_a_out) -> Bloc B (poste_b_in)
+        def _tiago_a_to_b():
+            goal = TiagoTransport.Goal()
+            goal.mission = self._tiago_a_to_b_mission
             goal.part_id = part_id
-            goal.speed_mps = float(self._montrac_speed_mps)
-            return self._call_action_sync(self._montrac_client, goal, '/usine40/montrac/convey')
+            goal.waypoint_name = 'poste_b'
+            return self._call_action_sync(self._tiago_client, goal, '/usine40/tiago/transport')
 
-        _pub_prog(0.52, 'montrac_convey_a_to_b', 'Montrac conveying Poste A -> Poste B')
+        _pub_prog(0.52, 'tiago_transfer_a_to_b', 'TIAGo transporting Bloc A -> Bloc B')
         self._execute_authorized_step(
-            action_type='montrac_a_to_b',
-            target_zone='montrac_a_to_b',
+            action_type='tiago_transfer_a_to_b',
+            target_zone='tiago',
             part_id=part_id,
-            step_description=f'[{part_id}] Montrac transfer Left slot_1 -> Bridge -> Right slot_1',
-            execute_fn=_montrac_a_to_b,
+            step_description=f'[{part_id}] TIAGo transfer Poste A -> Poste B',
+            execute_fn=_tiago_a_to_b,
         )
-        self._manage_workpiece('ATTACH', part_id, batch_id, holder='right_shuttle', stage='ARRIVED_POSTE_B')
-        self._advance_plan_step('montrac_convey_a_to_b')
-        self._emit_trace('MONTRAC_A_TO_B_DONE', part_id=part_id, station_id='montrac')
+        self._manage_workpiece('ATTACH', part_id, batch_id, holder='poste_b_in', stage='POSTE_B_IN')
+        self._advance_plan_step('tiago_transfer_a_to_b')
+        self._emit_trace('TIAGO_A_TO_B_DONE', part_id=part_id, station_id='tiago')
 
-        # 8. Yaskawa HC10 Poste B Op2 condition & stage
+        # 8. Yaskawa HC10 Poste B Op2 condition & stage (picks from poste_b_in handoff)
         def _poste_b_op2():
             goal = ExecuteManipulation.Goal()
             goal.station_id = 'poste_b'
@@ -1152,11 +1155,11 @@ class ProductionOrchestratorNode(Node):
         self._advance_plan_step('montrac_convey_staubli_to_b')
         self._emit_trace('MONTRAC_STAUBLI_TO_B_DONE', part_id=part_id, station_id='montrac')
 
-        # 10e. Poste B restage for post-rework QC
+        # 10e. Poste B restage reworked part from intra-Bloc-B right shuttle onto QC fixture
         def _poste_b_restage():
             goal = ExecuteManipulation.Goal()
             goal.station_id = 'poste_b'
-            goal.operation = 'OP2_CONDITION_AND_STAGE'
+            goal.operation = 'OP2_RESTAGE_FROM_SHUTTLE'
             goal.part_id = part_id
             goal.speed_scale = float(self._manip_speed_scale)
             return self._call_action_sync(

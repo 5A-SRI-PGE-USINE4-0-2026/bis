@@ -161,30 +161,41 @@ class TestStationTrajectoriesYaml:
     def test_required_operations_and_workpiece_handoff_hooks(self) -> None:
         stations = load_station_trajectories(TRAJECTORIES_YAML)
 
-        assert {'OP1_ASSEMBLE_TO_SHUTTLE', 'HOME'} <= set(
+        assert {'OP1_ASSEMBLE_TO_HANDOFF', 'OP1_ASSEMBLE_TO_SHUTTLE', 'HOME'} <= set(
             stations['poste_a'].operations.keys()
         )
         assert {
             'OP2_CONDITION_AND_STAGE',
+            'OP2_RESTAGE_FROM_SHUTTLE',
             'OP2_STAGE_FOR_REWORK',
             'OP2_FINAL_UNLOAD',
             'HOME',
         } <= set(stations['poste_b'].operations.keys())
         assert {'REWORK_PART', 'HOME'} <= set(stations['staubli'].operations.keys())
 
-        # Poste A OP1 hooks: grasp -> fixture OP1_DONE -> left_shuttle_1
+        # Poste A OP1_ASSEMBLE_TO_HANDOFF hooks: grasp -> fixture OP1_DONE -> poste_a_out for TIAGo
+        op1_handoff_wp = [
+            s.workpiece for s in stations['poste_a'].operations['OP1_ASSEMBLE_TO_HANDOFF'] if s.workpiece
+        ]
+        assert any(w.command == 'ATTACH' and w.holder == 'yaskawa_hc10dt_1' for w in op1_handoff_wp)
+        assert any(w.holder == 'poste_a_fixture' and w.stage == 'OP1_DONE' for w in op1_handoff_wp)
+        assert any(w.holder == 'poste_a_out' and w.stage == 'OP1_DONE' for w in op1_handoff_wp)
+
+        # Intra-Bloc-A Poste A OP1_ASSEMBLE_TO_SHUTTLE hooks preserved for local Zone A rail
         op1_wp = [s.workpiece for s in stations['poste_a'].operations['OP1_ASSEMBLE_TO_SHUTTLE'] if s.workpiece]
-        assert any(w.command == 'ATTACH' and w.holder == 'yaskawa_hc10dt_1' for w in op1_wp)
-        assert any(w.holder == 'poste_a_fixture' and w.stage == 'OP1_DONE' for w in op1_wp)
         assert any(w.holder == 'left_shuttle_1' and w.stage == 'OP1_DONE' for w in op1_wp)
 
-        # Poste B OP2 hooks: fixture OP2_DONE + retract clear_camera
+        # Poste B OP2 hooks: picks from TIAGo input handoff -> fixture OP2_DONE + retract clear_camera
         op2_steps = stations['poste_b'].operations['OP2_CONDITION_AND_STAGE']
+        assert any(s.waypoint == 'on_input' for s in op2_steps)
         assert op2_steps[-1].waypoint == 'clear_camera'
         assert any(
             s.workpiece and s.workpiece.holder == 'poste_b_fixture' and s.workpiece.stage == 'OP2_DONE'
             for s in op2_steps
         )
+        restage_steps = stations['poste_b'].operations['OP2_RESTAGE_FROM_SHUTTLE']
+        assert any(s.waypoint == 'on_shuttle' for s in restage_steps)
+        assert restage_steps[-1].waypoint == 'clear_camera'
 
         # Poste B rework routing & final unload hooks
         rework_route_wp = [s.workpiece for s in stations['poste_b'].operations['OP2_STAGE_FOR_REWORK'] if s.workpiece]

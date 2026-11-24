@@ -1,7 +1,8 @@
-"""Pure-Python navigation, SE(2) odometry transform, corridor planner, and posture validator.
+"""Pure-Python navigation, SE(2) odometry transform, corridor planner, and mission planner for TIAGo.
 
-Zero ROS 2 runtime dependencies so SE(2) transforms, collision-free corridor
-routing, differential-drive convergence, ISO/TS 15066 speed scaling, and TIAGo
+Zero ROS 2 runtime dependencies so SE(2) transforms, collision-free north-corridor
+routing (including exclusive Bloc A -> Bloc B inter-bloc transport), differential-drive
+convergence, ISO/TS 15066 speed scaling, carried workpiece Gazebo poses, and TIAGo
 joint-limit safety checks can be unit-tested offline with pytest.
 """
 
@@ -14,13 +15,35 @@ from typing import Any, Mapping, Sequence
 
 
 DEFAULT_SPAWN_POSE: tuple[float, float, float, float] = (-12.80, -1.20, 0.0, -1.5708)
+DEFAULT_CARRY_OFFSET: tuple[float, float, float] = (0.38, 0.0, 0.88)
 
 VALID_MISSIONS: tuple[str, ...] = (
     'PICK_STOCK_DELIVER_POSTE_A',
+    'PICK_POSTE_A_DELIVER_POSTE_B',
     'PICK_POSTE_B_DELIVER_EXPEDITION',
     'GO_HOME',
     'GO_WAYPOINT',
 )
+
+MISSION_ALIASES: dict[str, str] = {
+    'PICK_BLOC_A_DELIVER_BLOC_B': 'PICK_POSTE_A_DELIVER_POSTE_B',
+    'TRANSFER_POSTE_A_TO_POSTE_B': 'PICK_POSTE_A_DELIVER_POSTE_B',
+    'TRANSFER_BLOC_A_TO_BLOC_B': 'PICK_POSTE_A_DELIVER_POSTE_B',
+    'TIAGO_A_TO_B': 'PICK_POSTE_A_DELIVER_POSTE_B',
+    'TIAGO_TRANSIT_A_TO_B': 'PICK_POSTE_A_DELIVER_POSTE_B',
+    'TIAGO_TRANSFER_A_TO_B': 'PICK_POSTE_A_DELIVER_POSTE_B',
+}
+
+WAYPOINT_ALIASES: dict[str, str] = {
+    'bloc_a': 'poste_a',
+    'bloc_a_in': 'poste_a',
+    'bloc_a_out': 'poste_a_out',
+    'poste_a_in': 'poste_a',
+    'bloc_b': 'poste_b',
+    'bloc_b_in': 'poste_b_in',
+    'bloc_b_out': 'poste_b',
+    'poste_b_out': 'poste_b',
+}
 
 # Strictly in the collision-free north logistics corridor Y in [-1.95, -1.10].
 DEFAULT_WAYPOINTS: dict[str, tuple[float, float, float]] = {
@@ -28,15 +51,28 @@ DEFAULT_WAYPOINTS: dict[str, tuple[float, float, float]] = {
     'corridor_east': (-9.50, -1.45, 0.0),
     'stock': (-9.00, -1.55, 1.5708),
     'poste_a': (-10.45, -1.85, -1.5708),
+    'poste_a_out': (-10.45, -1.85, -1.5708),
     'corridor_center': (-12.80, -1.45, 3.1416),
     'poste_b': (-15.10, -1.85, -1.5708),
+    'poste_b_in': (-15.10, -1.85, -1.5708),
     'corridor_west': (-16.10, -1.45, 3.1416),
     'expedition': (-16.60, -1.55, 1.5708),
 }
 
+# World (x, y, z, yaw) anchors for direct Gazebo SetEntityPose fallback when twin node is offline.
+DEFAULT_HANDOFF_ANCHORS: dict[str, tuple[float, float, float, float]] = {
+    'stock': (-9.00, -0.80, 0.76, 0.0),
+    'poste_a_in': (-10.45, -2.55, 0.66, 0.0),
+    'poste_a_out': (-10.45, -2.55, 0.66, 0.0),
+    'poste_b_in': (-15.10, -2.55, 0.66, 0.0),
+    'poste_b_out': (-15.10, -2.55, 0.66, 0.0),
+    'world_expedition': (-16.60, -0.80, 0.76, 0.0),
+    'expedition': (-16.60, -0.80, 0.76, 0.0),
+}
+
 # Undirected collision-free corridor connectivity graph.
-# All longitudinal travel flows along the open Y = -1.45 spine so TIAGo never
-# cuts diagonally across Stock, Expedition, Poste A, or Poste B tables.
+# All longitudinal travel flows along the open north corridor spine so TIAGo never
+# cuts diagonally across Stock, Expedition, Poste A (Bloc A), or Poste B (Bloc B) tables.
 CORRIDOR_SPINE: tuple[str, ...] = (
     'corridor_east',
     'corridor_center',
@@ -47,11 +83,21 @@ CORRIDOR_GRAPH: dict[str, tuple[str, ...]] = {
     'home': ('corridor_center',),
     'stock': ('corridor_east',),
     'poste_a': ('corridor_east', 'corridor_center'),
+    'poste_a_out': ('corridor_east', 'corridor_center'),
     'poste_b': ('corridor_center', 'corridor_west'),
+    'poste_b_in': ('corridor_center', 'corridor_west'),
     'expedition': ('corridor_west',),
-    'corridor_east': ('stock', 'poste_a', 'corridor_center'),
-    'corridor_center': ('home', 'poste_a', 'poste_b', 'corridor_east', 'corridor_west'),
-    'corridor_west': ('poste_b', 'expedition', 'corridor_center'),
+    'corridor_east': ('stock', 'poste_a', 'poste_a_out', 'corridor_center'),
+    'corridor_center': (
+        'home',
+        'poste_a',
+        'poste_a_out',
+        'poste_b',
+        'poste_b_in',
+        'corridor_east',
+        'corridor_west',
+    ),
+    'corridor_west': ('poste_b', 'poste_b_in', 'expedition', 'corridor_center'),
 }
 
 # Mirrors TIAGO_WITH_ARM_JOINTS and TIAGO_WITH_ARM_JOINT_LIMITS from
@@ -87,6 +133,29 @@ DEFAULT_POSTURES: dict[str, tuple[float, ...]] = {
     'carry': (0.18, 1.35, -0.45, -1.20, 1.65, -0.60, 0.50, 0.00, 0.00, -0.25),
     'reach_table': (0.24, 1.55, 0.25, -1.50, 0.75, -0.40, 0.35, 0.00, 0.00, -0.55),
 }
+
+
+@dataclass(frozen=True)
+class MissionStep:
+    """Single atomic step in a TIAGo mobile manipulation & transport mission.
+
+    Attributes:
+        kind: One of ``'posture'``, ``'navigate'``, or ``'attach'``.
+        target: Posture name, waypoint name, or workpiece holder ID.
+        phase: Feedback phase label.
+        progress_start: Start progress in ``[0.0, 1.0]``.
+        progress_end: End progress in ``[0.0, 1.0]``.
+        stage: Workpiece lifecycle stage (for ``kind == 'attach'``).
+        duration_sec: Optional override duration for ``kind == 'posture'``.
+    """
+
+    kind: str
+    target: str
+    phase: str
+    progress_start: float
+    progress_end: float
+    stage: str = ''
+    duration_sec: float | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +243,41 @@ def odom_to_world(
     return (wx, wy, wyaw)
 
 
+def compute_carried_workpiece_pose(
+    robot_x: float,
+    robot_y: float,
+    robot_z: float,
+    robot_yaw: float,
+    carry_offset: Sequence[float] = DEFAULT_CARRY_OFFSET,
+) -> tuple[float, float, float, float]:
+    """Compute world ``(x, y, z, yaw)`` of a workpiece carried by TIAGo."""
+    dx = float(carry_offset[0])
+    dy = float(carry_offset[1])
+    dz = float(carry_offset[2])
+    cos_y = math.cos(float(robot_yaw))
+    sin_y = math.sin(float(robot_yaw))
+    wx = float(robot_x) + dx * cos_y - dy * sin_y
+    wy = float(robot_y) + dx * sin_y + dy * cos_y
+    wz = float(robot_z) + dz
+    return (wx, wy, wz, wrap_angle(float(robot_yaw)))
+
+
+def resolve_waypoint_name(
+    waypoint: str,
+    waypoints: Mapping[str, Sequence[float]] = DEFAULT_WAYPOINTS,
+) -> str:
+    """Resolve a waypoint identifier or alias against ``waypoints``."""
+    raw = str(waypoint or '').strip().lower()
+    if raw in waypoints:
+        return raw
+    aliased = WAYPOINT_ALIASES.get(raw, raw)
+    if aliased in waypoints:
+        return aliased
+    raise ValueError(
+        f'Unknown waypoint {waypoint!r}. Available: {sorted(waypoints.keys())}.'
+    )
+
+
 def find_nearest_waypoint(
     x: float,
     y: float,
@@ -213,7 +317,6 @@ def _build_corridor_adjacency(
                 adj[src].add(dst)
                 adj[dst].add(src)
 
-    # Connect any extra custom waypoints safely to the nearest corridor spine node.
     available_spine = [s for s in CORRIDOR_SPINE if s in adj]
     for name, coords in waypoints.items():
         if not adj[name] and available_spine:
@@ -230,29 +333,28 @@ def compute_corridor_path(
     goal_wp: str,
     waypoints: Mapping[str, Sequence[float]] = DEFAULT_WAYPOINTS,
 ) -> list[str]:
-    """Compute a collision-free north-corridor waypoint sequence from start to goal.
-
-    Args:
-        start_wp: Starting named waypoint (e.g. ``'home'``) or current world
-            ``(x, y)`` coordinates.
-        goal_wp: Destination named waypoint in ``waypoints``.
-        waypoints: Mapping of waypoint name to ``(x, y, yaw)``.
-
-    Returns:
-        Ordered list of waypoint names ending at ``goal_wp``. Intermediate
-        nodes ensure TIAGo travels along the open north corridor spine without
-        cutting diagonally across tables.
-    """
-    goal_name = str(goal_wp or '').strip()
-    if goal_name not in waypoints:
+    """Compute a collision-free north-corridor waypoint sequence from start to goal."""
+    raw_goal = str(goal_wp or '').strip()
+    if raw_goal in waypoints:
+        goal_name = raw_goal
+    elif raw_goal.lower() in WAYPOINT_ALIASES and WAYPOINT_ALIASES[raw_goal.lower()] in waypoints:
+        goal_name = WAYPOINT_ALIASES[raw_goal.lower()]
+    else:
         raise ValueError(
             f'Unknown goal waypoint {goal_wp!r}. Available: {sorted(waypoints.keys())}.'
         )
 
     include_start = False
     if isinstance(start_wp, str):
-        start_name = start_wp.strip()
-        if start_name not in waypoints:
+        raw_start = start_wp.strip()
+        if raw_start in waypoints:
+            start_name = raw_start
+        elif (
+            raw_start.lower() in WAYPOINT_ALIASES
+            and WAYPOINT_ALIASES[raw_start.lower()] in waypoints
+        ):
+            start_name = WAYPOINT_ALIASES[raw_start.lower()]
+        else:
             raise ValueError(
                 f'Unknown start waypoint {start_wp!r}. Available: {sorted(waypoints.keys())}.'
             )
@@ -260,6 +362,9 @@ def compute_corridor_path(
         if len(start_wp) < 2:
             raise ValueError('Coordinate start_wp must have at least (x, y).')
         sx, sy = float(start_wp[0]), float(start_wp[1])
+        gx, gy = float(waypoints[goal_name][0]), float(waypoints[goal_name][1])
+        if math.hypot(sx - gx, gy - sy) <= 0.30:
+            return [goal_name]
         nearest_name, nearest_dist = find_nearest_waypoint(sx, sy, waypoints)
         if nearest_dist <= 0.30:
             start_name = nearest_name
@@ -277,9 +382,14 @@ def compute_corridor_path(
     if start_name == goal_name:
         return [goal_name]
 
+    # Co-located waypoint aliases (e.g., poste_a and poste_a_out) need no spine detour.
+    sx0, sy0 = float(waypoints[start_name][0]), float(waypoints[start_name][1])
+    gx0, gy0 = float(waypoints[goal_name][0]), float(waypoints[goal_name][1])
+    if math.hypot(gx0 - sx0, gy0 - sy0) <= 1e-4:
+        return [goal_name]
+
     adj = _build_corridor_adjacency(waypoints)
 
-    # Dijkstra weighted by Euclidean distance between corridor nodes.
     dist_map: dict[str, float] = {start_name: 0.0}
     prev_map: dict[str, str] = {}
     heap: list[tuple[float, str]] = [(0.0, start_name)]
@@ -328,17 +438,9 @@ def compute_diff_drive_cmd(
     *,
     align_final_yaw: bool = True,
 ) -> tuple[float, float, bool]:
-    """Compute smooth rotate-then-drive-then-align diff-drive velocity commands.
-
-    Applies strict ISO/TS 15066 speed & separation scaling: ``speed_scale == 0.0``
-    immediately outputs ``(0.0, 0.0, False)`` (protective stop).
-
-    Returns:
-        Tuple ``(v_lin_mps, v_ang_radps, reached)``.
-    """
+    """Compute smooth rotate-then-drive-then-align diff-drive velocity commands."""
     cfg = DiffDriveParams.from_any(params)
 
-    # Fail-closed ISO/TS 15066 speed scale handling.
     raw_scale = float(speed_scale)
     if not math.isfinite(raw_scale) or raw_scale <= 1e-6:
         return (0.0, 0.0, False)
@@ -348,7 +450,6 @@ def compute_diff_drive_cmd(
     dy = float(target_y) - float(cur_y)
     dist = math.hypot(dx, dy)
 
-    # Phase 3: Position reached -> align final docking yaw if required.
     if dist <= cfg.pos_tol:
         if not align_final_yaw:
             return (0.0, 0.0, True)
@@ -360,11 +461,9 @@ def compute_diff_drive_cmd(
             v_ang_raw = math.copysign(cfg.min_angular_vel, yaw_err)
         return (0.0, v_ang_raw * scale, False)
 
-    # Heading toward waypoint.
     desired_heading = math.atan2(dy, dx)
     heading_err = wrap_angle(desired_heading - float(cur_yaw))
 
-    # Phase 1: Rotate cleanly in place when facing far from waypoint heading.
     if abs(heading_err) > cfg.heading_align_threshold_rad:
         v_ang_raw = max(
             -cfg.max_angular_vel,
@@ -374,7 +473,6 @@ def compute_diff_drive_cmd(
             v_ang_raw = math.copysign(cfg.min_angular_vel, heading_err)
         return (0.0, v_ang_raw * scale, False)
 
-    # Phase 2: Drive smoothly forward with cosine heading attenuation and steering.
     v_lin_raw = min(cfg.max_linear_vel, cfg.k_linear * dist)
     v_lin_raw *= max(0.25, math.cos(heading_err))
     if v_lin_raw < cfg.min_linear_vel:
@@ -414,9 +512,101 @@ def validate_tiago_posture(positions: Sequence[float]) -> tuple[float, ...]:
 def validate_mission(mission: str) -> str:
     """Validate and normalize a TiagoTransport mission identifier."""
     normalized = str(mission or '').strip().upper()
+    normalized = MISSION_ALIASES.get(normalized, normalized)
     if normalized not in VALID_MISSIONS:
         raise ValueError(
             f'Unsupported TIAGo mission {mission!r}. '
             f'Valid missions: {", ".join(VALID_MISSIONS)}.'
         )
     return normalized
+
+
+def plan_transport_mission(
+    mission: str,
+    *,
+    waypoint_name: str = '',
+    waypoints: Mapping[str, Sequence[float]] = DEFAULT_WAYPOINTS,
+) -> tuple[MissionStep, ...]:
+    """Build the validated ordered step sequence for a TIAGo logistics mission."""
+    canonical = validate_mission(mission)
+
+    if canonical == 'PICK_STOCK_DELIVER_POSTE_A':
+        return (
+            MissionStep('posture', 'stow', 'STOWING_FOR_TRANSIT', 0.03, 0.03, duration_sec=1.2),
+            MissionStep('navigate', 'stock', 'DRIVING_TO_STOCK', 0.04, 0.25),
+            MissionStep('posture', 'reach_table', 'PICKING_AT_STOCK', 0.30, 0.30),
+            MissionStep('attach', 'tiago1', 'ATTACHED_AT_STOCK', 0.34, 0.34, stage='IN_TRANSIT_A'),
+            MissionStep('posture', 'carry', 'LIFTING_PART', 0.40, 0.40),
+            MissionStep('navigate', 'poste_a', 'DRIVING_TO_POSTE_A', 0.40, 0.65),
+            MissionStep('posture', 'reach_table', 'PLACING_AT_POSTE_A', 0.72, 0.72),
+            MissionStep('attach', 'poste_a_in', 'PLACED_AT_POSTE_A', 0.76, 0.76, stage='AT_POSTE_A'),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.80, 0.80),
+            MissionStep('navigate', 'corridor_center', 'STAGING_CORRIDOR_CENTER', 0.80, 1.00),
+        )
+
+    if canonical == 'PICK_POSTE_A_DELIVER_POSTE_B':
+        return (
+            MissionStep('posture', 'stow', 'STOWING_FOR_TRANSIT', 0.03, 0.03, duration_sec=1.0),
+            MissionStep('navigate', 'poste_a', 'DRIVING_TO_POSTE_A', 0.04, 0.25),
+            MissionStep('posture', 'reach_table', 'PICKING_AT_POSTE_A', 0.32, 0.32),
+            MissionStep(
+                'attach',
+                'tiago1',
+                'PICKED_AT_POSTE_A_OUT',
+                0.36,
+                0.36,
+                stage='IN_TRANSIT_A_TO_B',
+            ),
+            MissionStep('posture', 'carry', 'LIFTING_PART_AT_POSTE_A', 0.40, 0.40),
+            MissionStep('navigate', 'poste_b', 'DRIVING_A_TO_B_CORRIDOR', 0.40, 0.68),
+            MissionStep('posture', 'reach_table', 'PLACING_AT_POSTE_B', 0.74, 0.74),
+            MissionStep(
+                'attach',
+                'poste_b_in',
+                'PLACED_AT_POSTE_B_IN',
+                0.78,
+                0.78,
+                stage='POSTE_B_IN',
+            ),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.82, 0.82),
+            MissionStep('navigate', 'corridor_center', 'STAGING_CORRIDOR_CENTER', 0.82, 1.00),
+        )
+
+    if canonical == 'PICK_POSTE_B_DELIVER_EXPEDITION':
+        return (
+            MissionStep('posture', 'stow', 'STOWING_FOR_TRANSIT', 0.03, 0.03, duration_sec=1.0),
+            MissionStep('navigate', 'poste_b', 'DRIVING_TO_POSTE_B', 0.04, 0.25),
+            MissionStep('posture', 'reach_table', 'PICKING_AT_POSTE_B', 0.30, 0.30),
+            MissionStep(
+                'attach',
+                'tiago1',
+                'PICKED_AT_POSTE_B_OUT',
+                0.34,
+                0.34,
+                stage='IN_TRANSIT_EXP',
+            ),
+            MissionStep('posture', 'carry', 'LIFTING_PART', 0.40, 0.40),
+            MissionStep('navigate', 'expedition', 'DRIVING_TO_EXPEDITION', 0.40, 0.65),
+            MissionStep('posture', 'reach_table', 'PLACING_AT_EXPEDITION', 0.72, 0.72),
+            MissionStep(
+                'attach',
+                'world_expedition',
+                'PLACED_AT_EXPEDITION',
+                0.76,
+                0.76,
+                stage='EXPEDITED',
+            ),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.80, 0.80),
+            MissionStep('navigate', 'home', 'RETURNING_HOME', 0.80, 1.00),
+        )
+
+    if canonical == 'GO_HOME':
+        return (
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.15, 0.15),
+            MissionStep('navigate', 'home', 'RETURNING_HOME', 0.15, 1.00),
+        )
+
+    resolved_wp = resolve_waypoint_name(waypoint_name, waypoints)
+    return (
+        MissionStep('navigate', resolved_wp, f'DRIVING_TO_{resolved_wp.upper()}', 0.0, 1.0),
+    )

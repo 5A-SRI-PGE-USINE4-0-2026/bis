@@ -718,6 +718,9 @@
     </div>
 
     <div class="topbar-actions">
+      <a href="/ihm/" class="btn" title="Ouvrir l'IHM React/Vite unifiée (ws://localhost:9090)">
+        <span>IHM Supervision L1/L7</span>
+      </a>
       <button id="btnHuman" class="btn btn-human" onclick="toggleHuman()">
         <span>Opérateur Collab :</span>
         <strong id="humanBtnState">ABSENT</strong>
@@ -810,15 +813,13 @@
                 <text x="476" y="463" text-anchor="start" fill="#94a3b8" font-size="8.5" font-family="monospace">L:slot_3</text>
               </g>
 
-              <!-- Inter-Cell Montrac Transfer Bridge X in [-13.72, -11.85], Y=-4.515 => sx=261..370, sy=407 -->
-              <g id="montracBridge">
-                <line x1="261" y1="404" x2="370" y2="404" stroke="#64748b" stroke-width="3" />
-                <line x1="261" y1="410" x2="370" y2="410" stroke="#64748b" stroke-width="3" />
-                <text x="315" y="395" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-family="monospace">PONT INTER-CELLULES</text>
-                <g id="svgBridgeCarriage" transform="translate(369, 407)">
-                  <rect x="-11" y="-8" width="22" height="16" rx="3" fill="#0e7490" stroke="#38bdf8" stroke-width="1.6" />
-                  <circle cx="0" cy="0" r="2.5" fill="#e0f2fe" />
-                </g>
+              <!-- Liaison exclusive Bloc A <-> Bloc B assurée par TIAGo via le couloir nord (aucun convoyeur inter-blocs) -->
+              <g id="tiagoInterBlocRoute">
+                <path d="M 451 253 L 451 215 L 181 215 L 181 253" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 4" opacity="0.8" />
+                <circle cx="451" cy="253" r="4.5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
+                <circle cx="181" cy="253" r="4.5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
+                <text x="316" y="207" text-anchor="middle" fill="#7dd3fc" font-size="8.5" font-family="monospace" font-weight="700">LIAISON INTER-BLOCS TIAGo (A → B)</text>
+                <text x="315" y="421" text-anchor="middle" fill="#475569" font-size="8" font-family="monospace">RAILS A / B SÉPARÉS</text>
               </g>
 
               <!-- Poste B Table + Yaskawa HC10 (-15.16, -3.00) => (177.4, 319.2) -->
@@ -1275,7 +1276,7 @@
       if (q.includes('CONFORM') || q === 'OK' || stage.includes('EXPED') || stage.includes('OP2') || stage.includes('REWORKED')) {
         return { fill: '#22c55e', stroke: '#bbf7d0', defect: false };
       }
-      if (stage.includes('OP1') || stage.includes('MONTRAC') || stage.includes('BRIDGE') || stage.includes('POSTE_B')) {
+      if (stage.includes('OP1') || stage.includes('MONTRAC') || stage.includes('TIAGO') || stage.includes('TRANSIT') || stage.includes('POSTE_B')) {
         return { fill: '#06b6d4', stroke: '#cffafe', defect: false };
       }
       return { fill: '#3b82f6', stroke: '#bfdbfe', defect: false };
@@ -1299,11 +1300,6 @@
       const dist = state.safety ? Number(state.safety.human_distance_m) : 99;
       document.getElementById('humanDistTag').textContent =
         humanActive && dist < 50 ? `Opérateur (${dist.toFixed(2)} m)` : 'Opérateur (hors zone)';
-
-      // Montrac Bridge Carriage
-      const bp = state.bridge_pose || { x: -11.85, y: -4.515 };
-      const bSvg = worldToSvg(bp.x, bp.y);
-      document.getElementById('svgBridgeCarriage').setAttribute('transform', `translate(${bSvg.x.toFixed(1)}, ${bSvg.y.toFixed(1)})`);
 
       // Shuttles
       const shLeft = state.shuttles && state.shuttles.left;
@@ -1363,9 +1359,9 @@
     function renderStations(stationsMap) {
       const order = ['tiago', 'poste_a', 'montrac', 'poste_b', 'staubli', 'perception'];
       const labels = {
-        tiago: 'TIAGo Mobile (L5)',
+        tiago: 'TIAGo Liaison A↔B (L5)',
         poste_a: 'Poste A • HC10DT (L3)',
-        montrac: 'Montrac + Pont (L4)',
+        montrac: 'Montrac Boucles Locales (L4)',
         poste_b: 'Poste B • HC10 (L3)',
         staubli: 'Stäubli TX2 (L3)',
         perception: 'Vision ZED 2 (L2)',

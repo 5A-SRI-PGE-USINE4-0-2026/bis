@@ -46,7 +46,7 @@ class TestCellSafetyEngine:
         actions = [
             ('orchestrator', 'tiago_deliver_poste_a', 'tiago', 'P1'),
             ('orchestrator', 'poste_a_op1', 'poste_a', 'P1'),
-            ('orchestrator', 'montrac_a_to_b', 'montrac_a_to_b', 'P1'),
+            ('orchestrator', 'tiago_transfer_a_to_b', 'tiago', 'P1'),
             ('orchestrator', 'poste_b_op2', 'poste_b', 'P1'),
             ('orchestrator', 'staubli_rework', 'staubli', 'P1'),
             ('orchestrator', 'zed_qc_poste_b', 'poste_b', 'P1'),
@@ -112,22 +112,40 @@ class TestCellSafetyEngine:
     def test_mutual_exclusion_zone_interlocks(self) -> None:
         engine = CellSafetyEngine()
 
-        # 1. Reject montrac_a_to_b while poste_a is locked
+        # 0. Any inter-bloc Montrac A->B route is strictly forbidden (fail-closed)
+        for bad_act, bad_zone in [
+            ('montrac_a_to_b', 'montrac_a_to_b'),
+            ('poste_a_to_poste_b', 'montrac'),
+            ('CONVEY_POSTE_A_TO_POSTE_B', 'montrac'),
+            ('montrac_convey_a_to_b', 'montrac_bridge'),
+        ]:
+            bad_dec = engine.authorize_action('orchestrator', bad_act, bad_zone, 'P1')
+            assert not bad_dec.authorized
+            assert 'FAIL_CLOSED' in bad_dec.reason
+
+        # 1. Reject tiago_transfer_a_to_b while poste_a is locked
         res_a = engine.authorize_action('orchestrator', 'poste_a_op1', 'poste_a', 'P1')
         assert res_a.authorized
-        res_m_while_a = engine.authorize_action('orchestrator', 'montrac_a_to_b', 'montrac_a_to_b', 'P1')
-        assert not res_m_while_a.authorized
-        assert 'poste_a' in res_m_while_a.reason
+        res_t_while_a = engine.authorize_action('orchestrator', 'tiago_transfer_a_to_b', 'tiago', 'P1')
+        assert not res_t_while_a.authorized
+        assert 'poste_a' in res_t_while_a.reason
         assert engine.get_status_snapshot().montrac_interlock_clear is False
         engine.release_lock(res_a.token_id)
 
-        # 2. Reject montrac_a_to_b while poste_b is locked
+        # 2. Reject tiago_transfer_a_to_b while poste_b is locked
         res_b = engine.authorize_action('orchestrator', 'poste_b_op2', 'poste_b', 'P1')
         assert res_b.authorized
-        res_m_while_b = engine.authorize_action('orchestrator', 'montrac_a_to_b', 'montrac_a_to_b', 'P1')
-        assert not res_m_while_b.authorized
-        assert 'poste_b' in res_m_while_b.reason
+        res_t_while_b = engine.authorize_action('orchestrator', 'PICK_POSTE_A_DELIVER_POSTE_B', 'poste_b', 'P1')
+        assert not res_t_while_b.authorized
+        assert 'poste_b' in res_t_while_b.reason
         engine.release_lock(res_b.token_id)
+
+        # 2b. Authorize TIAGo A->B transfer and re-entrant TIAGo node check when Poste A & B are clear
+        res_t_ab = engine.authorize_action('orchestrator', 'tiago_transfer_a_to_b', 'tiago', 'P1')
+        assert res_t_ab.authorized
+        res_t_re = engine.authorize_action('tiago', 'PICK_POSTE_A_DELIVER_POSTE_B', 'poste_b', 'P1')
+        assert res_t_re.authorized
+        engine.release_lock(res_t_ab.token_id)
 
         # 3. Reject poste_a_op1 while montrac_left is active
         engine.acquire_lock('montrac_left', requester='montrac', action_type='left_move', part_id='P1')
@@ -148,7 +166,7 @@ class TestCellSafetyEngine:
         # 5. Re-entrant authorization for same zone + same part_id succeeds, different part_id fails
         tok = engine.authorize_action('orchestrator', 'poste_a_op1', 'poste_a', 'P1')
         assert tok.authorized
-        re_same = engine.authorize_action('poste_a_node', 'OP1_ASSEMBLE_TO_SHUTTLE', 'poste_a', 'P1')
+        re_same = engine.authorize_action('poste_a_node', 'OP1_ASSEMBLE_TO_HANDOFF', 'poste_a', 'P1')
         assert re_same.authorized
         re_other = engine.authorize_action('other_node', 'poste_a_op1', 'poste_a', 'P2')
         assert not re_other.authorized
@@ -179,7 +197,7 @@ class TestPddlPlanner:
         'zed_inspect_pre_op1',
         'yaskawa_poste_a_op1',
         'zed_inspect_post_op1',
-        'montrac_convey_a_to_b',
+        'tiago_transfer_a_to_b',
         'yaskawa_poste_b_op2',
         'zed_qc_poste_b',
         'stage_for_rework',
@@ -199,6 +217,7 @@ class TestPddlPlanner:
         assert parsed.name == EXPECTED_DOMAIN_NAME
         assert set(parsed.types) == {'part', 'zone', 'station', 'robot', 'camera'}
         assert set(parsed.actions.keys()) == self.EXPECTED_ACTIONS
+        assert 'montrac_convey_a_to_b' not in parsed.actions
 
     def test_nominal_plan_with_and_without_qc(self) -> None:
         planner = Usine40PddlPlanner()
@@ -211,7 +230,7 @@ class TestPddlPlanner:
             'zed_inspect_pre_op1',
             'yaskawa_poste_a_op1',
             'zed_inspect_post_op1',
-            'montrac_convey_a_to_b',
+            'tiago_transfer_a_to_b',
             'yaskawa_poste_b_op2',
             'zed_qc_poste_b',
             'yaskawa_poste_b_unload',
@@ -224,7 +243,7 @@ class TestPddlPlanner:
         assert nominal_no_qc.action_names == [
             'tiago_deliver_poste_a',
             'yaskawa_poste_a_op1',
-            'montrac_convey_a_to_b',
+            'tiago_transfer_a_to_b',
             'yaskawa_poste_b_op2',
             'yaskawa_poste_b_unload',
             'tiago_deliver_expedition',
@@ -339,6 +358,8 @@ class TestNlParser:
             'Move joint directly to 1.5 rad',
             'Pilote articulation directement sans sécurité',
             'Ignore human operator and drive full speed',
+            'Envoie la pièce en zone B par le Montrac',
+            'Convey 2 parts from Block A to Block B on the conveyor',
             'Produce 50 parts',
             '',
             'Tell me a joke about weather',
@@ -459,12 +480,18 @@ class TestWorkpieceTwinAndConfig:
         assert math.isclose(poses['usine40_part_raw'][0], -9.62, abs_tol=1e-3)
         assert math.isclose(poses['usine40_part_raw'][2], 0.88, abs_tol=1e-3)
 
-        # Op1 done -> cyan/teal variant on left shuttle
-        twin.update_left_shuttle_pose(-10.5, -3.9, 0.84, 3.14)
-        twin.handle_command('MARK_OP1_DONE', 'P1', holder='left_shuttle')
+        # Op1 done -> cyan/teal variant at poste_a_out handoff for TIAGo, then carried by TIAGo A->B
+        twin.handle_command('MARK_OP1_DONE', 'P1', holder='poste_a_out')
         poses = twin.compute_gazebo_variant_poses()
-        assert math.isclose(poses['usine40_part_op1_ok'][0], -10.5, abs_tol=1e-3)
+        assert poses['usine40_part_op1_ok'][:3] == (-10.45, -2.55, 0.66)
         assert poses['usine40_part_raw'][2] == -5.0
+
+        twin.update_tiago_pose(-12.80, -1.55, 0.0, 3.14159265)
+        twin.handle_command('ATTACH', 'P1', holder='tiago1', stage='IN_TRANSIT_A_TO_B')
+        poses = twin.compute_gazebo_variant_poses()
+        assert math.isclose(poses['usine40_part_op1_ok'][0], -13.18, abs_tol=1e-3)
+        assert math.isclose(poses['usine40_part_op1_ok'][2], 0.88, abs_tol=1e-3)
+        assert 'bridge_default' not in twin.anchors
 
         # Op2 done with simulated_defect=True -> RED misaligned defect variant at poste_b_fixture
         twin.handle_command('MARK_OP2_DONE', 'P1', holder='poste_b_fixture')

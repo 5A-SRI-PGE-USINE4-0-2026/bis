@@ -13,20 +13,20 @@ All coordinates are in the Gazebo world frame (meters, radians).
 | **Zone d'Expédition (table)** | `(-16.60, -0.80, 0.0, 0.0)` | Table footprint `0.80 × 0.80 × 0.72 m`; finished part anchor `(-16.60, -0.80, 0.76)` |
 | **TIAGo Home / Standby** | `(-12.80, -1.20, 0.0, -1.5708)` | Central safe standby in north corridor |
 | **TIAGo Dock @ Stock** | `(-9.00, -1.55, 0.0, 1.5708)` | Facing Stock table |
-| **TIAGo Dock @ Poste A** | `(-10.45, -1.85, 0.0, -1.5708)` | Facing `yaskawa_table_1` (`Y = -2.39` front edge) |
-| **TIAGo Dock @ Poste B** | `(-15.10, -1.85, 0.0, -1.5708)` | Facing `yaskawa_table_2` (`Y = -2.39` front edge) |
+| **TIAGo Dock @ Poste A** | `(-10.45, -1.85, 0.0, -1.5708)` | Facing `yaskawa_table_1` (`Y = -2.39` front edge) for `poste_a_in` dropoff & `poste_a_out` pickup |
+| **TIAGo Corridor Center** | `(-12.80, -1.55, 0.0, 3.1416)` | Collision-free waypoint on TIAGo's exclusive Bloc A ↔ Bloc B transit path |
+| **TIAGo Dock @ Poste B** | `(-15.10, -1.85, 0.0, -1.5708)` | Facing `yaskawa_table_2` (`Y = -2.39` front edge) for `poste_b_in` dropoff & `poste_b_out` pickup |
 | **TIAGo Dock @ Expedition** | `(-16.60, -1.55, 0.0, 1.5708)` | Facing Expedition table |
-| **Poste A (`yaskawa_hc10dt_1`)** | `(-10.4366, -3.00, 0.62, 1.57)` | Op1: pick from `poste_a_in` → `poste_a_fixture` → load onto `left:slot_1` |
-| **Poste A Input Anchor (`poste_a_in`)** | `(-10.45, -2.55, 0.66)` | Handoff point between TIAGo and HC10DT on `yaskawa_table_1` |
+| **Poste A (`yaskawa_hc10dt_1`)** | `(-10.4366, -3.00, 0.62, 1.57)` | Op1: pick from `poste_a_in` → `poste_a_fixture` → stage at `poste_a_out` for TIAGo (or intra-Bloc-A `left:slot_1`) |
+| **Poste A Handoff (`poste_a_in` / `poste_a_out`)** | `(-10.45, -2.55, 0.66)` | Handoff point between TIAGo and HC10DT on `yaskawa_table_1` |
 | **Poste A Assembly Fixture (`poste_a_fixture`)** | `(-10.85, -2.95, 0.66)` | Op1 assembly & ZED 2 Poste A inspection zone |
-| **Left Rail `slot_1` (`DZI1L`)** | `(-10.3201, -3.8648, 0.8393, 3.1404)` | Montrac loading slot for Poste A (`dist = 0.87 m` from HC10DT) |
-| **Left Rail `slot_3` (`DZI3L`)** | `(-10.6102, -5.5426, 0.8393, 0.0)` | Optional KUKA KR6 station |
-| **Inter-Cell Montrac Transfer Bridge** | `X ∈ [-11.85, -13.72]`, `Y = -4.515`, `Z = 0.8393` | Connects Left loop (`static_gauche_switch_1`) ↔ Right loop (`static_droit_switch_1`); visual rails + kinematic transfer carriage `usine40_transfer_carriage` |
-| **Right Rail `slot_1` (`DZI1R`)** | `(-14.9498, -3.8561, 0.8393, 3.1398)` | Montrac unloading/rework slot for Poste B (`dist = 0.88 m` from HC10) |
-| **Right Rail `slot_3` (`DZI3R`)** | `(-15.2399, -5.5358, 0.8393, -0.0011)` | Montrac slot for Stäubli TX2 rework (`dist = 0.47 m` from `staubli1`) |
-| **Poste B (`yaskawa_hc10_1`)** | `(-15.1622, -3.00, 0.62, 1.57)` | Op2: unload `right:slot_1` → `poste_b_fixture` (QC) → `poste_b_out` (OK) or reload `right:slot_1` (NOK) |
+| **Left Rail `slot_1` (`DZI1L`)** | `(-10.3201, -3.8648, 0.8393, 3.1404)` | Intra-Bloc-A Montrac slot for Poste A (`dist = 0.87 m` from HC10DT; physically isolated from Bloc B) |
+| **Left Rail `slot_3` (`DZI3L`)** | `(-10.6102, -5.5426, 0.8393, 0.0)` | Optional intra-Bloc-A KUKA KR6 station |
+| **Right Rail `slot_1` (`DZI1R`)** | `(-14.9498, -3.8561, 0.8393, 3.1398)` | Intra-Bloc-B Montrac rework slot for Poste B (`dist = 0.88 m` from HC10; physically isolated from Bloc A) |
+| **Right Rail `slot_3` (`DZI3R`)** | `(-15.2399, -5.5358, 0.8393, -0.0011)` | Intra-Bloc-B Montrac slot for Stäubli TX2 rework (`dist = 0.47 m` from `staubli1`) |
+| **Poste B (`yaskawa_hc10_1`)** | `(-15.1622, -3.00, 0.62, 1.57)` | Op2: pick from `poste_b_in` (TIAGo) → `poste_b_fixture` (QC) → `poste_b_out` (OK) or `right:slot_1` (NOK rework) |
 | **Poste B QC Fixture (`poste_b_fixture`)** | `(-14.75, -2.95, 0.66)` | Op2 conditioning & ZED 2 Poste B visual quality control zone |
-| **Poste B Output Anchor (`poste_b_out`)** | `(-15.10, -2.55, 0.66)` | Handoff point between HC10 and TIAGo on `yaskawa_table_2` |
+| **Poste B Handoff (`poste_b_in` / `poste_b_out`)** | `(-15.10, -2.55, 0.66)` | Handoff point between TIAGo and HC10 on `yaskawa_table_2` |
 | **Rework Station (`staubli1`)** | `(-15.1622, -6.00, 1.00, 1.57)` | Precision rework for NOK parts routed to `right:slot_3`; fixture `(-14.85, -5.90, 1.04)` |
 | **ZED 2 Poste A (`zed2_poste_a`)** | `(-10.65, -2.95, 1.75, pitch=1.5708)` | RGB-D camera looking straight down at `yaskawa_table_1` (`poste_a_in` & `poste_a_fixture`) |
 | **ZED 2 Poste B (`zed2_poste_b`)** | `(-14.85, -2.95, 1.75, pitch=1.5708)` | RGB-D camera looking straight down at `yaskawa_table_2` (`poste_b_fixture` & `poste_b_out`) |
@@ -96,10 +96,10 @@ Workpieces are real Gazebo models managed by `workpiece_twin_manager_node` via `
 | **L3** `usine40_manipulation` | `/usine40/manipulation/poste_b/execute` | `action/ExecuteManipulation` | Poste B (`yaskawa_hc10_1`) manipulation server |
 | **L3** `usine40_manipulation` | `/usine40/manipulation/staubli/execute` | `action/ExecuteManipulation` | Rework (`staubli1`) manipulation server |
 | **L3** `usine40_manipulation` | `/yaskawa_{LEFT,RIGHT}/{joint_states,joint_path_command,robot_enable,robot_disable,stop_motion,joint_trajectory_action}` | ROS 1 `ros_yaskawa_hc10` parity interfaces | Exact sim-to-real MotoROS / `ros1_bridge` compatibility adapter |
-| **L4** `usine40_montrac` | `/usine40/montrac/convey` | `action/ConveyPart` | Montrac intralogistics action server (Left rail + Inter-Cell Bridge + Right rail) |
+| **L4** `usine40_montrac` | `/usine40/montrac/convey` | `action/ConveyPart` | Intra-bloc Montrac sequencer (Zone A left loop OR Zone B right loop; inter-bloc A↔B routes rejected fail-closed) |
 | **L4** `usine40_montrac` | `/usine40/montrac/status` | `msg/StationStatus` | Montrac sequencer status |
-| **L4** `usine40_montrac` | `/usine40/montrac/bridge_pose` | `geometry_msgs/msg/PoseStamped` | Inter-cell transfer carriage pose |
-| **L5** `usine40_tiago` | `/usine40/tiago/transport` | `action/TiagoTransport` | TIAGo autonomous navigation & pick/place action server |
+| **L5** `usine40_tiago` | `/usine40/tiago/transport` | `action/TiagoTransport` | TIAGo autonomous navigation & pick/place (`PICK_STOCK_DELIVER_POSTE_A`, `PICK_POSTE_A_DELIVER_POSTE_B`, `PICK_POSTE_B_DELIVER_EXPEDITION`) |
 | **L5** `usine40_tiago` | `/usine40/tiago/status` | `msg/StationStatus` | TIAGo mission status |
-| **L5** `usine40_tiago` | `/usine40/tiago/world_pose` | `geometry_msgs/msg/PoseStamped` | TIAGo pose in world frame (from odom + spawn offset) |
-| **L7** `usine40_hmi` | HTTP/WebSocket on `http://0.0.0.0:8080` | FastAPI + WebSocket + MJPEG | Live Industry 4.0 dashboard + REST/WS controls |
+| **L5** `usine40_tiago` | `/usine40/tiago/world_pose` | `geometry_msgs/msg/PoseStamped` | TIAGo pose in world frame (from `/usine40/world/dynamic_poses` + odom fallback) |
+| **L1+L7** `mfja_orchestrator` | `/mfja/supervisor/cell_state` & `ws://0.0.0.0:9090` | `std_msgs/msg/String` + rosbridge v2 WS | Live bidirectional IHM/orchestrator bridge synchronized with `/usine40/*` |
+| **L7** `usine40_hmi` + React IHM | HTTP `0.0.0.0:8080` (`/`, `/ihm/`) & Vite `:5173` | HTTP + REST + MJPEG + WS `:9090` | Live Industry 4.0 SCADA dashboard, React Room 315 synoptic, and ZED 2 MJPEG feeds |

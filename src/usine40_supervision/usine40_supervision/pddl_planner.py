@@ -29,10 +29,10 @@ DEFAULT_POPF_PATHS = (
 EXPECTED_DOMAIN_NAME = 'usine40-collaborative-cell'
 
 STATIC_OBJECTS_BLOCK = """
-    zone_stock zone_poste_a_in zone_left_slot1 zone_right_slot1
-    zone_right_slot3 zone_poste_b_fixture zone_poste_b_out zone_expedition - zone
+    zone_stock zone_poste_a_in zone_poste_a_out zone_poste_b_in
+    zone_right_slot1 zone_right_slot3 zone_poste_b_fixture zone_poste_b_out zone_expedition - zone
     station_poste_a station_poste_b station_staubli - station
-    tiago1 yaskawa_hc10dt_1 yaskawa_hc10_1 staubli1 montrac_system - robot
+    tiago1 yaskawa_hc10dt_1 yaskawa_hc10_1 staubli1 montrac_b - robot
     zed2_poste_a zed2_poste_b - camera
 """.strip('\n')
 
@@ -40,7 +40,8 @@ STATIC_INIT_PREDICATES = (
     '(cell_safe)',
     '(is_stock_zone zone_stock)',
     '(is_poste_a_in zone_poste_a_in)',
-    '(is_left_slot1 zone_left_slot1)',
+    '(is_poste_a_out zone_poste_a_out)',
+    '(is_poste_b_in zone_poste_b_in)',
     '(is_right_slot1 zone_right_slot1)',
     '(is_right_slot3 zone_right_slot3)',
     '(is_poste_b_fixture zone_poste_b_fixture)',
@@ -50,7 +51,7 @@ STATIC_INIT_PREDICATES = (
     '(station_poste_b station_poste_b)',
     '(station_staubli station_staubli)',
     '(robot_is_tiago tiago1)',
-    '(robot_is_montrac montrac_system)',
+    '(robot_is_montrac_b montrac_b)',
     '(robot_at_station yaskawa_hc10dt_1 station_poste_a)',
     '(robot_at_station yaskawa_hc10_1 station_poste_b)',
     '(robot_at_station staubli1 station_staubli)',
@@ -58,9 +59,9 @@ STATIC_INIT_PREDICATES = (
     '(robot_idle yaskawa_hc10dt_1)',
     '(robot_idle yaskawa_hc10_1)',
     '(robot_idle staubli1)',
-    '(robot_idle montrac_system)',
+    '(robot_idle montrac_b)',
     '(camera_for_zone zed2_poste_a zone_poste_a_in)',
-    '(camera_for_zone zed2_poste_a zone_left_slot1)',
+    '(camera_for_zone zed2_poste_a zone_poste_a_out)',
     '(camera_for_zone zed2_poste_b zone_poste_b_fixture)',
 )
 
@@ -616,17 +617,17 @@ class Usine40PddlPlanner:
         seq.append(
             (
                 'yaskawa_poste_a_op1',
-                [pid, 'yaskawa_hc10dt_1', 'station_poste_a', 'zone_poste_a_in', 'zone_left_slot1'],
+                [pid, 'yaskawa_hc10dt_1', 'station_poste_a', 'zone_poste_a_in', 'zone_poste_a_out'],
             )
         )
         if enable_qc:
-            seq.append(('zed_inspect_post_op1', [pid, 'zed2_poste_a', 'zone_left_slot1']))
+            seq.append(('zed_inspect_post_op1', [pid, 'zed2_poste_a', 'zone_poste_a_out']))
         seq.extend(
             [
-                ('montrac_convey_a_to_b', [pid, 'montrac_system', 'zone_left_slot1', 'zone_right_slot1']),
+                ('tiago_transfer_a_to_b', [pid, 'tiago1', 'zone_poste_a_out', 'zone_poste_b_in']),
                 (
                     'yaskawa_poste_b_op2',
-                    [pid, 'yaskawa_hc10_1', 'station_poste_b', 'zone_right_slot1', 'zone_poste_b_fixture'],
+                    [pid, 'yaskawa_hc10_1', 'station_poste_b', 'zone_poste_b_in', 'zone_poste_b_fixture'],
                 ),
             ]
         )
@@ -649,9 +650,9 @@ class Usine40PddlPlanner:
                 'stage_for_rework',
                 [pid, 'yaskawa_hc10_1', 'station_poste_b', 'zone_poste_b_fixture', 'zone_right_slot1'],
             ),
-            ('montrac_convey_b_to_staubli', [pid, 'montrac_system', 'zone_right_slot1', 'zone_right_slot3']),
+            ('montrac_convey_b_to_staubli', [pid, 'montrac_b', 'zone_right_slot1', 'zone_right_slot3']),
             ('staubli_rework', [pid, 'staubli1', 'station_staubli', 'zone_right_slot3']),
-            ('montrac_convey_staubli_to_b', [pid, 'montrac_system', 'zone_right_slot3', 'zone_right_slot1']),
+            ('montrac_convey_staubli_to_b', [pid, 'montrac_b', 'zone_right_slot3', 'zone_right_slot1']),
             (
                 'yaskawa_poste_b_recheck',
                 [pid, 'yaskawa_hc10_1', 'station_poste_b', 'zone_right_slot1', 'zone_poste_b_fixture'],

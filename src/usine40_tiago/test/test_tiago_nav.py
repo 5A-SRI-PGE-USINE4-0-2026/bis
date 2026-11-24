@@ -1,4 +1,4 @@
-"""Unit tests for usine40_tiago SE(2) odometry, corridor routing, diff-drive, and ISO/TS 15066."""
+"""Unit tests for usine40_tiago SE(2) odometry, Bloc A -> Bloc B routing, diff-drive, and ISO/TS 15066."""
 
 import ast
 from pathlib import Path
@@ -13,6 +13,8 @@ except ImportError:  # pragma: no cover - fallback for isolated pytest venvs
     yaml = None
 
 from usine40_tiago.nav_controller import (
+    DEFAULT_CARRY_OFFSET,
+    DEFAULT_HANDOFF_ANCHORS,
     DEFAULT_POSTURES,
     DEFAULT_SPAWN_POSE,
     DEFAULT_WAYPOINTS,
@@ -20,10 +22,13 @@ from usine40_tiago.nav_controller import (
     TIAGO_JOINT_NAMES,
     VALID_MISSIONS,
     DiffDriveParams,
+    compute_carried_workpiece_pose,
     compute_corridor_path,
     compute_diff_drive_cmd,
     odom_to_world,
+    plan_transport_mission,
     quaternion_to_yaw,
+    resolve_waypoint_name,
     validate_mission,
     validate_tiago_posture,
     wrap_angle,
@@ -55,7 +60,7 @@ def _simulate_diff_drive(
     return (x, y, yaw, False, max_steps)
 
 
-class TestOdomSE2:
+class TestOdomSE2AndWorkpiecePose:
     def test_odom_to_world_at_origin_equals_spawn(self) -> None:
         sx, sy, _sz, syaw = DEFAULT_SPAWN_POSE
         wx, wy, wyaw = odom_to_world(sx, sy, syaw, 0.0, 0.0, 0.0)
@@ -64,21 +69,18 @@ class TestOdomSE2:
         assert wyaw == pytest.approx(wrap_angle(syaw))
 
     def test_odom_to_world_forward_south_from_spawn(self) -> None:
-        # Spawn faces south (yaw = -pi/2). Driving +1.0 m in local +X moves -1.0 m in world Y.
         wx, wy, wyaw = odom_to_world(-12.80, -1.20, -math.pi / 2.0, 1.0, 0.0, 0.0)
         assert wx == pytest.approx(-12.80, abs=1e-6)
         assert wy == pytest.approx(-2.20, abs=1e-6)
         assert wyaw == pytest.approx(-math.pi / 2.0, abs=1e-6)
 
     def test_odom_to_world_lateral_and_rotation_exact_se2(self) -> None:
-        # Spawn faces south (-pi/2). Local +Y points world East (+X).
         wx, wy, wyaw = odom_to_world(-12.80, -1.20, -math.pi / 2.0, 0.0, 2.0, math.pi / 2.0)
         assert wx == pytest.approx(-10.80, abs=1e-6)
         assert wy == pytest.approx(-1.20, abs=1e-6)
         assert wyaw == pytest.approx(0.0, abs=1e-6)
 
     def test_odom_to_world_arbitrary_angle(self) -> None:
-        # Verify SE(2) rotation composition at 45 deg
         angle = math.pi / 4.0
         wx, wy, wyaw = odom_to_world(1.0, 2.0, angle, math.sqrt(2.0), 0.0, math.pi / 4.0)
         assert wx == pytest.approx(2.0, abs=1e-6)
@@ -90,8 +92,18 @@ class TestOdomSE2:
             q = yaw_to_quaternion(yaw)
             assert quaternion_to_yaw(*q) == pytest.approx(yaw, abs=1e-6)
 
+    def test_carried_workpiece_gazebo_pose_tracks_tiago_heading(self) -> None:
+        # Facing west (yaw = pi) in corridor_center -> part sits 0.38 m west of TIAGo base
+        px, py, pz, pyaw = compute_carried_workpiece_pose(
+            -12.80, -1.55, 0.0, math.pi, DEFAULT_CARRY_OFFSET
+        )
+        assert px == pytest.approx(-12.80 - DEFAULT_CARRY_OFFSET[0], abs=1e-5)
+        assert py == pytest.approx(-1.55, abs=1e-5)
+        assert pz == pytest.approx(DEFAULT_CARRY_OFFSET[2], abs=1e-5)
+        assert abs(wrap_angle(pyaw - math.pi)) < 1e-5
 
-class TestCorridorPlanner:
+
+class TestCorridorPlannerAndBlocAToBlocBMission:
     def test_all_default_waypoints_in_north_corridor_bounds(self) -> None:
         for name, (wx, wy, _yaw) in DEFAULT_WAYPOINTS.items():
             assert -17.92 <= wx <= -7.52, f'{name} X={wx} outside Room 315'
@@ -109,6 +121,9 @@ class TestCorridorPlanner:
         path = compute_corridor_path('poste_a', 'poste_b', DEFAULT_WAYPOINTS)
         assert path == ['corridor_center', 'poste_b']
 
+        path_aliases = compute_corridor_path('bloc_a_out', 'bloc_b_in', DEFAULT_WAYPOINTS)
+        assert path_aliases == ['corridor_center', 'poste_b_in']
+
     def test_stock_to_expedition_full_corridor_traversal(self) -> None:
         path = compute_corridor_path('stock', 'expedition', DEFAULT_WAYPOINTS)
         assert path == ['corridor_east', 'corridor_center', 'corridor_west', 'expedition']
@@ -121,17 +136,46 @@ class TestCorridorPlanner:
         path_near_home = compute_corridor_path((-12.78, -1.22), 'poste_b', DEFAULT_WAYPOINTS)
         assert path_near_home == ['corridor_center', 'poste_b']
 
-        # Mid-corridor far from any dock enters spine first
         path_mid = compute_corridor_path((-11.20, -1.35), 'expedition', DEFAULT_WAYPOINTS)
         assert path_mid[0] in ('corridor_center', 'corridor_east')
         assert path_mid[-1] == 'expedition'
 
     def test_same_start_and_goal_returns_goal(self) -> None:
         assert compute_corridor_path('home', 'home', DEFAULT_WAYPOINTS) == ['home']
+        assert compute_corridor_path('poste_a', 'poste_a_out', DEFAULT_WAYPOINTS) == ['poste_a_out']
 
     def test_unknown_waypoint_raises(self) -> None:
         with pytest.raises(ValueError, match='Unknown goal waypoint'):
             compute_corridor_path('home', 'nonexistent', DEFAULT_WAYPOINTS)
+        with pytest.raises(ValueError, match='Unknown waypoint'):
+            resolve_waypoint_name('nonexistent', DEFAULT_WAYPOINTS)
+
+    def test_pick_poste_a_deliver_poste_b_mission_sequence_and_attachments(self) -> None:
+        assert 'PICK_POSTE_A_DELIVER_POSTE_B' in VALID_MISSIONS
+        for alias in (
+            'pick_poste_a_deliver_poste_b',
+            'PICK_BLOC_A_DELIVER_BLOC_B',
+            'TRANSFER_POSTE_A_TO_POSTE_B',
+            'TIAGO_TRANSIT_A_TO_B',
+        ):
+            assert validate_mission(alias) == 'PICK_POSTE_A_DELIVER_POSTE_B'
+
+        steps = plan_transport_mission('PICK_POSTE_A_DELIVER_POSTE_B')
+        kinds_targets = [(s.kind, s.target, s.stage) for s in steps]
+        assert kinds_targets == [
+            ('posture', 'stow', ''),
+            ('navigate', 'poste_a', ''),
+            ('posture', 'reach_table', ''),
+            ('attach', 'tiago1', 'IN_TRANSIT_A_TO_B'),
+            ('posture', 'carry', ''),
+            ('navigate', 'poste_b', ''),
+            ('posture', 'reach_table', ''),
+            ('attach', 'poste_b_in', 'POSTE_B_IN'),
+            ('posture', 'stow', ''),
+            ('navigate', 'corridor_center', ''),
+        ]
+        assert DEFAULT_HANDOFF_ANCHORS['poste_a_out'][:3] == pytest.approx((-10.45, -2.55, 0.66))
+        assert DEFAULT_HANDOFF_ANCHORS['poste_b_in'][:3] == pytest.approx((-15.10, -2.55, 0.66))
 
 
 class TestDiffDriveAndSafetyScaling:
@@ -144,14 +188,16 @@ class TestDiffDriveAndSafetyScaling:
         assert math.hypot(x - target[0], y - target[1]) <= params.pos_tol
         assert abs(wrap_angle(target[2] - yaw)) <= params.yaw_tol
 
-    def test_multi_waypoint_corridor_mission_converges(self) -> None:
+    def test_bloc_a_to_bloc_b_corridor_mission_converges_collision_free(self) -> None:
         params = DiffDriveParams()
-        x, y, yaw = DEFAULT_WAYPOINTS['home']
-        path = compute_corridor_path('home', 'stock', DEFAULT_WAYPOINTS)
+        x, y, yaw = DEFAULT_WAYPOINTS['poste_a']
+        path = compute_corridor_path('poste_a', 'poste_b', DEFAULT_WAYPOINTS)
+        assert path == ['corridor_center', 'poste_b']
+
         for idx, wp_name in enumerate(path):
             tx, ty, tyaw = DEFAULT_WAYPOINTS[wp_name]
             is_last = idx == len(path) - 1
-            for _ in range(800):
+            for _ in range(900):
                 v_lin, v_ang, reached = compute_diff_drive_cmd(
                     x, y, yaw, tx, ty, tyaw, 1.0, params, align_final_yaw=is_last
                 )
@@ -160,12 +206,12 @@ class TestDiffDriveAndSafetyScaling:
                 x += v_lin * math.cos(yaw) * 0.05
                 y += v_lin * math.sin(yaw) * 0.05
                 yaw = wrap_angle(yaw + v_ang * 0.05)
-                # Ensure TIAGo stays inside the collision-free north corridor during motion
+                # Stay strictly inside open north corridor clear of tables & carters (Y <= -2.33)
                 assert -1.95 <= y <= -1.10
             assert reached, f'Did not reach waypoint {wp_name}'
 
-        assert math.hypot(x - DEFAULT_WAYPOINTS['stock'][0], y - DEFAULT_WAYPOINTS['stock'][1]) <= params.pos_tol
-        assert abs(wrap_angle(DEFAULT_WAYPOINTS['stock'][2] - yaw)) <= params.yaw_tol
+        assert math.hypot(x - DEFAULT_WAYPOINTS['poste_b'][0], y - DEFAULT_WAYPOINTS['poste_b'][1]) <= params.pos_tol
+        assert abs(wrap_angle(DEFAULT_WAYPOINTS['poste_b'][2] - yaw)) <= params.yaw_tol
 
     def test_iso15066_zero_speed_scale_is_immediate_protective_stop(self) -> None:
         v_lin, v_ang, reached = compute_diff_drive_cmd(
@@ -175,7 +221,6 @@ class TestDiffDriveAndSafetyScaling:
         assert v_ang == 0.0
         assert reached is False
 
-        # Negative or NaN speed_scale also fails closed to zero velocity
         assert compute_diff_drive_cmd(-12.8, -1.45, 0.0, -9.5, -1.45, 0.0, -0.5) == (0.0, 0.0, False)
         assert compute_diff_drive_cmd(-12.8, -1.45, 0.0, -9.5, -1.45, 0.0, float('nan')) == (0.0, 0.0, False)
 
@@ -193,7 +238,6 @@ class TestDiffDriveAndSafetyScaling:
         assert v_ang_half == pytest.approx(0.5 * v_ang_full, rel=1e-6)
 
     def test_rotate_in_place_when_facing_away(self) -> None:
-        # Facing West (pi) while target is East (0) -> zero linear velocity, nonzero angular velocity
         v_lin, v_ang, reached = compute_diff_drive_cmd(
             -12.80, -1.45, math.pi, -9.50, -1.45, 0.0, speed_scale=1.0
         )

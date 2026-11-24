@@ -1,11 +1,8 @@
-"""Lot 4 — Montrac intralogistics package for Usine 4.0 Collaborative."""
+"""Lot 4 — Intra-bloc Montrac intralogistics package for Usine 4.0 Collaborative."""
 
 from usine40_montrac.bridge_kinematics import (
-    DEFAULT_BRIDGE_END,
-    DEFAULT_BRIDGE_START,
     DEFAULT_SLOTS,
     VALID_ROUTES,
-    BridgeTrajectorySample,
     Pose3D,
     RoutePlan,
     RouteStep,
@@ -14,22 +11,18 @@ from usine40_montrac.bridge_kinematics import (
     detect_nearest_slot,
     evaluate_safety_gate,
     format_slot_name,
-    interpolate_bridge_pose,
+    is_interbloc_route,
     is_shuttle_at_slot,
     normalize_slot_id,
     plan_montrac_route,
-    sample_bridge_trajectory,
     trapezoidal_profile,
     validate_route,
     yaw_to_quaternion,
 )
 
 __all__ = [
-    'DEFAULT_BRIDGE_END',
-    'DEFAULT_BRIDGE_START',
     'DEFAULT_SLOTS',
     'VALID_ROUTES',
-    'BridgeTrajectorySample',
     'Pose3D',
     'RoutePlan',
     'RouteStep',
@@ -38,11 +31,10 @@ __all__ = [
     'detect_nearest_slot',
     'evaluate_safety_gate',
     'format_slot_name',
-    'interpolate_bridge_pose',
+    'is_interbloc_route',
     'is_shuttle_at_slot',
     'normalize_slot_id',
     'plan_montrac_route',
-    'sample_bridge_trajectory',
     'trapezoidal_profile',
     'validate_route',
     'yaw_to_quaternion',

@@ -8,7 +8,7 @@ import { SafetyBanner } from './components/SafetyBanner';
 import { SupervisorView } from './components/SupervisorView';
 import { TopBar, type ActiveTab } from './components/TopBar';
 import { buildDemoSnapshot } from './services/demoTelemetry';
-import { ReadOnlyRosbridgeClient } from './services/rosbridgeClient';
+import { RosbridgeClient, type ServiceCallResult } from './services/rosbridgeClient';
 import type {
   CellSnapshot,
   ConnectionState,
@@ -21,9 +21,10 @@ import type {
 const FALLBACK_CONFIG: RosConfig = {
   cellName: 'Cellule Usine 4.0 — Salle 315',
   facility: 'Maison de la Formation Jacqueline Auriol (UPSSITECH SRI)',
-  readOnly: true,
+  readOnly: false,
   defaultMode: 'rosbridge',
   rosbridgeUrl: 'ws://localhost:9090',
+  hmiHttpUrl: 'http://localhost:8080',
   reconnectIntervalMs: 2500,
   topics: {
     cellState: '/mfja/supervisor/cell_state',
@@ -46,19 +47,29 @@ const STORAGE_KEY_URL = 'mfja_ihm_rosbridge_url';
 export const App: React.FC = () => {
   const [config, setConfig] = useState<RosConfig>(FALLBACK_CONFIG);
   const [activeTab, setActiveTab] = useState<ActiveTab>('cell');
-  const [selectedEquipment, setSelectedEquipment] = useState<EquipmentId>('yaskawa_a');
+  const [selectedEquipment, setSelectedEquipment] = useState<EquipmentId>('tiago');
   const [sourceMode, setSourceMode] = useState<TelemetrySourceMode>('rosbridge');
-  const [demoScenario, setDemoScenario] = useState<DemoScenarioId>('j1-nominal');
+  const [demoScenario, setDemoScenario] = useState<DemoScenarioId>('j2-interzones');
   const [demoPaused, setDemoPaused] = useState<boolean>(false);
-  const [demoPhase, setDemoPhase] = useState<number>(0.18);
+  const [demoPhase, setDemoPhase] = useState<number>(0.42);
   const [demoCycleCount, setDemoCycleCount] = useState<number>(0);
 
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [connectionDetail, setConnectionDetail] = useState<string>('Connexion à l’orchestrateur...');
   const [liveSnapshot, setLiveSnapshot] = useState<CellSnapshot | null>(null);
   const [topicLastSeen, setTopicLastSeen] = useState<Record<string, number>>({});
+  const [toast, setToast] = useState<{ kind: 'ok' | 'err' | 'info'; text: string } | null>(null);
 
-  const clientRef = useRef<ReadOnlyRosbridgeClient | null>(null);
+  const clientRef = useRef<RosbridgeClient | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const notify = (text: string, kind: 'ok' | 'err' | 'info' = 'info') => {
+    setToast({ kind, text });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4000);
+  };
 
   useEffect(() => {
     let active = true;
@@ -69,7 +80,7 @@ export const App: React.FC = () => {
         const savedUrl = window.localStorage.getItem(STORAGE_KEY_URL);
         setConfig({
           ...loaded,
-          readOnly: true,
+          readOnly: false,
           rosbridgeUrl: savedUrl || loaded.rosbridgeUrl,
         });
         setSourceMode(loaded.defaultMode);
@@ -107,7 +118,7 @@ export const App: React.FC = () => {
       return;
     }
 
-    const client = new ReadOnlyRosbridgeClient(config, {
+    const client = new RosbridgeClient(config, {
       onStatusChange: (state, detail) => {
         setConnectionState(state);
         setConnectionDetail(detail);
@@ -120,6 +131,9 @@ export const App: React.FC = () => {
       },
       onTopicActivity: (topic, ts) => {
         setTopicLastSeen((prev) => ({ ...prev, [topic]: ts }));
+      },
+      onServerNotice: (level, msg) => {
+        notify(msg, level === 'error' ? 'err' : 'info');
       },
     });
     clientRef.current = client;
@@ -148,6 +162,14 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleResultToast = (res: ServiceCallResult, fallbackOk: string) => {
+    if (res.ok) {
+      notify(res.message || fallbackOk, 'ok');
+    } else {
+      notify(res.message || 'Commande refusée par le superviseur.', 'err');
+    }
+  };
+
   const snapshot: CellSnapshot = useMemo(() => {
     if (sourceMode === 'rosbridge' && liveSnapshot) {
       const nowMs = Date.now();
@@ -161,6 +183,7 @@ export const App: React.FC = () => {
       });
       return {
         ...liveSnapshot,
+        hmiHttpUrl: liveSnapshot.hmiHttpUrl || config.hmiHttpUrl,
         rosTopics: mergedTopics,
       };
     }
@@ -183,9 +206,70 @@ export const App: React.FC = () => {
       };
     }
     return base;
-  }, [demoScenario, demoPhase, demoCycleCount, sourceMode, liveSnapshot, topicLastSeen, config.rosbridgeUrl]);
+  }, [
+    demoScenario,
+    demoPhase,
+    demoCycleCount,
+    sourceMode,
+    liveSnapshot,
+    topicLastSeen,
+    config.rosbridgeUrl,
+    config.hmiHttpUrl,
+  ]);
 
+  const canCommand = sourceMode === 'rosbridge' && connectionState === 'connected';
+  const estopActive = Boolean(snapshot.safety.hardwareEstopEngaged || snapshot.safety.status === 'estop_triggered');
+  const humanInZone = Boolean(snapshot.liveSim?.humanInCollabZone);
   const envLabel = snapshot.gzSimFlag ? 'Gazebo Harmonic' : 'Plateau réel';
+
+  const handleStartOrder = async (params: {
+    quantity: number;
+    enable_qc: boolean;
+    enable_rework: boolean;
+    inject_defect_on_index: number;
+    scenario?: string;
+  }) => {
+    if (!clientRef.current) return;
+    const res = await clientRef.current.startOrder(params);
+    handleResultToast(res, 'Ordre de production transmis.');
+  };
+
+  const handleTogglePause = async () => {
+    if (!clientRef.current) return;
+    const nextPaused = !Boolean(snapshot.liveSim?.paused);
+    const res = await clientRef.current.setPause(nextPaused);
+    handleResultToast(res, nextPaused ? 'Cycle mis en pause.' : 'Cycle repris.');
+  };
+
+  const handleReset = async () => {
+    if (!clientRef.current) return;
+    const res = await clientRef.current.resetCell();
+    handleResultToast(res, 'Cellule réinitialisée.');
+  };
+
+  const handleToggleEstop = async () => {
+    if (!clientRef.current) return;
+    const res = await clientRef.current.setEstop(!estopActive);
+    handleResultToast(res, !estopActive ? "Arrêt d'urgence activé." : "Arrêt d'urgence relâché.");
+  };
+
+  const handleToggleHuman = async () => {
+    if (!clientRef.current) return;
+    const res = await clientRef.current.setHumanPresence(!humanInZone);
+    handleResultToast(res, 'Présence opérateur mise à jour.');
+  };
+
+  const handleParseNl = async (instruction: string) => {
+    if (!clientRef.current) return;
+    const res = await clientRef.current.parseNaturalLanguage(instruction, false);
+    handleResultToast(res, 'Consigne langage naturel évaluée.');
+  };
+
+  const handleApproveNl = async (proposalId: string, approve: boolean) => {
+    if (!clientRef.current) return;
+    const res = await clientRef.current.approveNaturalLanguage(proposalId, approve);
+    handleResultToast(res, approve ? 'Plan PDDL approuvé et lancé.' : 'Proposition rejetée.');
+  };
 
   return (
     <div className="app-shell">
@@ -194,6 +278,11 @@ export const App: React.FC = () => {
         onSelectTab={setActiveTab}
         sourceMode={sourceMode}
         connectionState={connectionState}
+        simConnected={Boolean(snapshot.simConnected)}
+        estopActive={estopActive}
+        humanInZone={humanInZone}
+        onToggleEstop={handleToggleEstop}
+        onToggleHuman={handleToggleHuman}
         timestamp={snapshot.timestamp}
       />
 
@@ -204,14 +293,13 @@ export const App: React.FC = () => {
           <div className="cell-grid">
             <div className="synoptic-column">
               <div className="synoptic-header">
-                <h2 className="section-title">Synoptique temps réel</h2>
+                <h2 className="section-title">Synoptique temps réel — Salle 315 (Bloc A ↔ TIAGo ↔ Bloc B)</h2>
                 <div className="env-strip">
                   <span className={`state-badge ${snapshot.gzSimFlag ? 'active' : 'ready'}`}>
                     {envLabel}
                   </span>
-                  <span className="state-badge standby mono">
-                    {snapshot.activeScenarioCode}
-                  </span>
+                  <span className="state-badge ok">Sans convoyeur A↔B</span>
+                  <span className="state-badge standby mono">{snapshot.activeScenarioCode}</span>
                 </div>
               </div>
 
@@ -226,11 +314,24 @@ export const App: React.FC = () => {
               <EquipmentInspector snapshot={snapshot} selectedId={selectedEquipment} />
             </div>
 
-            <OrchestratorRail snapshot={snapshot} />
+            <OrchestratorRail
+              snapshot={snapshot}
+              canCommand={canCommand}
+              onStartOrder={handleStartOrder}
+              onTogglePause={handleTogglePause}
+              onReset={handleReset}
+            />
           </div>
         )}
 
-        {activeTab === 'supervisor' && <SupervisorView snapshot={snapshot} />}
+        {activeTab === 'supervisor' && (
+          <SupervisorView
+            snapshot={snapshot}
+            canCommand={canCommand}
+            onParseNl={handleParseNl}
+            onApproveNl={handleApproveNl}
+          />
+        )}
 
         {activeTab === 'ros' && (
           <ArchitectureView
@@ -245,6 +346,12 @@ export const App: React.FC = () => {
         )}
       </main>
 
+      {toast && (
+        <div className={`toast-banner ${toast.kind}`} role="status">
+          {toast.text}
+        </div>
+      )}
+
       {sourceMode === 'demo' ? (
         <OfflinePreviewBar
           scenario={demoScenario}
@@ -257,7 +364,8 @@ export const App: React.FC = () => {
           <footer className="offline-bar">
             <span>
               Orchestrateur hors ligne ({config.rosbridgeUrl}) — lancer{' '}
-              <code className="mono">npm run orchestrator</code>
+              <code className="mono">npm run orchestrator</code> ou{' '}
+              <code className="mono">ros2 launch usine40_bringup full_usine40_sim.launch.py</code>
             </span>
             <button
               type="button"

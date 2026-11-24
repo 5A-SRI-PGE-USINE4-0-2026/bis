@@ -24,19 +24,23 @@ mfja_3rd_floor_ros2_ws/
 │   ├── ROS1_ROS2_BRIDGE_GUIDE.md       # Sim-to-real Yaskawa HC10/HC10DT ROS 1 Noetic <-> ROS 2 Jazzy
 │   └── SUBSYSTEM_GUIDES.md             # Autonomous per-lot operator manuals (L1–L8 + MVP)
 ├── scripts/
-│   ├── build_workspace.sh              # Reproducible colcon build (upstream + usine40_*)
-│   ├── run_tests.sh                    # Offline pytest suite across all packages
-│   └── run_e2e_demo.py                 # Automated E2E production, QC, rework, ISO 15066 & E-Stop verifier
+│   ├── build_workspace.sh              # Reproducible colcon build (upstream + usine40_* + mfja_orchestrator)
+│   ├── run_tests.sh                    # Offline pytest suite across all packages + mfja_orchestrator
+│   ├── run_orchestrator.py             # Direct launcher for mfja_orchestrator + WS bridge (:9090)
+│   └── run_e2e_demo.py                 # Automated E2E production, TIAGo A->B, QC, rework, ISO 15066 & E-Stop verifier
+├── ros2_ws/src/
+│   └── mfja_orchestrator/              # Merged L1 supervisor & bidirectional rosbridge v2 WS server (:9090)
 └── src/
+    ├── App.tsx, components/, services/ # Merged React/TypeScript Room 315 supervision frontend (:5173 / :8080/ihm/)
     ├── mfja_3rd_floor_gz -> ../mfja_3rd_floor_gz   # Upstream MFJA Room 315 digital twin (untouched)
     ├── usine40_interfaces/             # Shared ROS 2 msgs, srvs, actions
     ├── usine40_description/            # Extended world `usine40_room315.world`, models, robot spawn YAMLs
     ├── usine40_supervision/            # Lot 1 (Safety, Twin, PlanSys2 Orchestrator) + Lot 8 (NL Gateway)
     ├── usine40_perception/             # Lot 2 (ZED 2 RGB-D HSV+Depth OpenCV QC & annotated overlays)
     ├── usine40_manipulation/           # Lot 3 (HC10DT Poste A, HC10 Poste B, Stäubli TX2 + ROS1 parity)
-    ├── usine40_montrac/                # Lot 4 (Dual-rail Montrac sequencer + Inter-Cell Bridge)
-    ├── usine40_tiago/                  # Lot 5 (TIAGo north-corridor autonomous logistics + ISO 15066 scaling)
-    ├── usine40_hmi/                    # Lot 7 (Offline dark-industrial SCADA Web HMI + MJPEG feeds)
+    ├── usine40_montrac/                # Lot 4 (Independent intra-bloc Montrac loops for Zone A & Zone B)
+    ├── usine40_tiago/                  # Lot 5 (TIAGo north-corridor autonomous logistics & exclusive Bloc A -> B transfer)
+    ├── usine40_hmi/                    # Lot 7 (HTTP :8080 SCADA API, MJPEG feeds & static /ihm/ React bundle)
     └── usine40_bringup/                # Lot 6 (Modular per-lot, MVP & full digital twin launch files)
 ```
 
@@ -69,7 +73,7 @@ python3 scripts/run_e2e_demo.py
 ```mermaid
 flowchart TB
     subgraph L7_L8["Interface Opérateur & IA Neuro-Symbolique"]
-        HMI["Lot 7: usine40_hmi<br/>SCADA Web Dashboard :8080<br/>(Synoptique SVG, OEE/TRS, MJPEG)"]
+        HMI["Lot 7: React IHM (:5173 / :8080/ihm/)<br/>+ usine40_hmi (:8080) & mfja_orchestrator (:9090)<br/>(Synoptique Salle 315, OEE/TRS, MJPEG, WS)"]
         L8["Lot 8: nl_planner_gateway_node<br/>FR/EN NL + Ancrage ZED 2 -> PDDL<br/>(Propose uniquement)"]
     end
 
@@ -82,16 +86,16 @@ flowchart TB
     subgraph EXEC["Sous-Systèmes d'Exécution (Lots L2–L5)"]
         L2["Lot 2: usine40_perception<br/>zed2_inspection_node<br/>OpenCV HSV + Depth QC"]
         L3["Lot 3: usine40_manipulation<br/>Poste A (HC10DT) · Poste B (HC10)<br/>Stäubli TX2 · ROS1 Parity Adapter"]
-        L4["Lot 4: usine40_montrac<br/>montrac_sequencer_node<br/>Rails G/D + Pont Inter-Cellules"]
-        L5["Lot 5: usine40_tiago<br/>tiago_logistics_node<br/>Navigation Corridor Nord"]
+        L4["Lot 4: usine40_montrac<br/>montrac_sequencer_node<br/>Boucles Intra-Bloc Indépendantes (A / B)"]
+        L5["Lot 5: usine40_tiago<br/>tiago_logistics_node<br/>Corridor Nord & Transfert Exclusif A -> B"]
     end
 
     subgraph SIM["Lot 6: Jumeau Numérique (Gazebo Harmonic + mfja_3rd_floor_gz)"]
-        GZ["usine40_room315.world<br/>Ogre2 ZED 2 A/B · 5 Robots · Rails Montrac<br/>Chariot Transfert · Opérateur Humain"]
+        GZ["usine40_room315.world<br/>Ogre2 ZED 2 A/B · 5 Robots · Rails Locaux A/B<br/>Corridor Central Libre · Opérateur Humain"]
         REAL["Plateau Physique MFJA Salle 315<br/>YRC1000 MotoROS (ROS 1 Noetic via ros1_bridge)"]
     end
 
-    HMI <-->|"REST /api/* & Topics"| ORCH
+    HMI <-->|"WS :9090 / REST :8080 / Topics"| ORCH
     HMI <-->|"E-Stop / Humain"| SAFE
     HMI <-->|"/usine40/nl/*"| L8
     L8 -->|"Validation obligatoire<br/>/usine40/safety/authorize"| SAFE
@@ -101,8 +105,8 @@ flowchart TB
     ORCH <-->|"AttachWorkpiece"| TWIN
     ORCH -->|"InspectPart"| L2
     ORCH -->|"ExecuteManipulation"| L3
-    ORCH -->|"ConveyPart"| L4
-    ORCH -->|"TiagoTransport"| L5
+    ORCH -->|"ConveyPart (intra-bloc B)"| L4
+    ORCH -->|"TiagoTransport (Stock->A, A->B, B->Exp)"| L5
 
     SAFE -->|"Veto E-Stop / Speed Scale"| L3
     SAFE -->|"Rail E-Stop"| L4
@@ -112,7 +116,7 @@ flowchart TB
     L2 <-->|"ros_gz_bridge RGB-D"| GZ
     L3 <-->|"joint_trajectory / states"| GZ
     L3 -.->|"ros1_bridge (sim-to-real)"| REAL
-    L4 <-->|"ShuttleCommand / Bridge set_pose"| GZ
+    L4 <-->|"ShuttleCommand"| GZ
     L5 <-->|"cmd_vel / odom / joint_trajectory"| GZ
 ```
 
@@ -122,11 +126,11 @@ flowchart TB
 
 1. **Order Entry (HMI or Lot 8 NL):** An operator launches a batch via `POST /api/order` or writes a French/English instruction (`"Assemble 2 pièces et vérifie leur conformité avec 1 défaut et reprise Stäubli"`). Lot 8 grounds the instruction against live ZED 2 perception, synthesizes a PDDL plan, validates it through `cell_safety_supervisor_node`, and waits for explicit operator approval.
 2. **Inbound Logistics (L5 TIAGo):** TIAGo fetches a blue raw workpiece (`usine40_part_raw`) from `Zone de Stock (-9.00, -0.80)` along the collision-free north corridor (`Y ∈ [-2.25, +2.20]`) and places it at `poste_a_in (-10.45, -2.55)`.
-3. **Poste A Op1 & Pre/Post Vision (L2 + L3):** `zed2_poste_a` verifies part arrival (`pre_op1`). Yaskawa `HC10DT` (`yaskawa_hc10dt_1`) picks the part, performs Op1 assembly at `poste_a_fixture` (swapping visual twin to cyan `usine40_part_op1_ok`), `zed2_poste_a` verifies `post_op1`, and HC10DT loads the sub-assembly onto Left Montrac `slot_1` (`DZI1L`).
-4. **Inter-Cell Montrac Transfer (L4):** Left shuttle conveys the part from `left:slot_1` to the left transfer dock; the kinematic **Inter-Cell Montrac Transfer Bridge** (`usine40_transfer_carriage`, `X ∈ [-11.85, -13.72], Y = -4.515`) transfers it cleanly across to the right loop; Right shuttle delivers it to `right:slot_1` (`DZI1R`).
-5. **Poste B Op2 & Real Ogre2 Quality Control (L2 + L3):** Yaskawa `HC10` (`yaskawa_hc10_1`) unloads `right:slot_1` onto `poste_b_fixture`. Visual twin becomes green `usine40_part_ok` (conforming) or crimson yaw-offset `usine40_part_defect` (injected defect). `zed2_poste_b` runs real OpenCV HSV + depth QC (`op2_qc`):
+3. **Poste A Op1 & Pre/Post Vision (L2 + L3):** `zed2_poste_a` verifies part arrival (`pre_op1`). Yaskawa `HC10DT` (`yaskawa_hc10dt_1`) picks the part, performs Op1 assembly at `poste_a_fixture` (swapping visual twin to cyan `usine40_part_op1_ok`), stages the sub-assembly at `poste_a_out (-10.45, -2.55)` (`OP1_ASSEMBLE_TO_HANDOFF`), and `zed2_poste_a` verifies `post_op1`.
+4. **Exclusive Inter-Bloc TIAGo Transfer (L5 — No A-B Conveyor):** Because Bloc A and Bloc B Montrac loops are physically separate in Room 315, TIAGo executes `PICK_POSTE_A_DELIVER_POSTE_B`, picking up the Op1 sub-assembly at `poste_a_out (-10.45, -2.55)`, driving collision-free along the north corridor (`poste_a -> corridor_center -> poste_b`) under ISO/TS 15066 speed & separation monitoring, and delivering it to `poste_b_in (-15.10, -2.55)`.
+5. **Poste B Op2 & Real Ogre2 Quality Control (L2 + L3):** Yaskawa `HC10` (`yaskawa_hc10_1`) picks the part from `poste_b_in` onto `poste_b_fixture`. Visual twin becomes green `usine40_part_ok` (conforming) or crimson yaw-offset `usine40_part_defect` (injected defect). `zed2_poste_b` runs real OpenCV HSV + depth QC (`op2_qc`):
    - **CONFORMING (OK):** HC10 moves part to `poste_b_out (-15.10, -2.55)`; TIAGo transports it to `Zone d'Expédition (-16.60, -0.80)`.
-   - **NON_CONFORMING (NOK) with Rework Enabled:** Orchestrator dynamically replans via PDDL! HC10 reloads `right:slot_1` → Right Montrac conveys to `right:slot_3` (`DZI3R`) → **Stäubli TX2-60L** (`staubli1`) performs precision rework (restoring green aligned `usine40_part_ok`) → Right Montrac returns part to `right:slot_1` → Poste B re-inspects with `zed2_poste_b` (`post_rework_qc` = **CONFORMING**) → HC10 places at `poste_b_out` → TIAGo delivers to Expedition!
+   - **NON_CONFORMING (NOK) with Rework Enabled:** Orchestrator dynamically replans via PDDL! HC10 loads intra-Bloc-B `right:slot_1` → Right Montrac conveys locally to `right:slot_3` (`DZI3R`) → **Stäubli TX2-60L** (`staubli1`) performs precision rework (restoring green aligned `usine40_part_ok`) → Right Montrac returns part to `right:slot_1` → Poste B restages (`OP2_RESTAGE_FROM_SHUTTLE`) and re-inspects with `zed2_poste_b` (`post_rework_qc` = **CONFORMING**) → HC10 places at `poste_b_out` → TIAGo delivers to Expedition!
 
 ---
 
@@ -137,10 +141,10 @@ flowchart TB
 - **Decision:** Keep `mfja_3rd_floor_gz` 100% unmodified via symlink inside `src/`. All Usine 4.0 assets, worlds, messages, and nodes live in dedicated `usine40_*` packages that include upstream launch files (`multi_robot_sim.launch.py`, `room_315_dual_kinematic_shuttles.launch.py`, `room_315_perception_and_safety.launch.py`).
 - **Consequences:** Upstream bugfixes pull cleanly with zero merge conflicts; Room 315 kinematic rail calibration and robot SDFs remain authoritative.
 
-### ADR-002 — Inter-Cell Montrac Transfer Bridge (`usine40_transfer_carriage`)
-- **Context:** In Room 315, the Left Montrac loop (Poste A / KUKA) and Right Montrac loop (Poste B / Stäubli) are physically separated across `X ∈ [-11.85, -13.72]` at `Y = -4.515, Z = 0.8393`.
-- **Decision:** Add a dedicated static bridge rail structure plus a kinematic transfer carriage (`usine40_transfer_carriage`) animated via `/world/usine40_room315/set_pose` by `montrac_sequencer_node` (L4), publishing `/usine40/montrac/bridge_pose` for live HMI visualization and workpiece twin tracking.
-- **Consequences:** Enables seamless end-to-end automated part transfer from Poste A to Poste B without hacking the upstream single-rail cubic-Hermite shuttle controller.
+### ADR-002 — Physical Separation of Bloc A / Bloc B Montrac Loops & Exclusive TIAGo Inter-Bloc Routing
+- **Context:** In physical MFJA Room 315, the Left Montrac loop (Bloc A: Poste A / KUKA) and Right Montrac loop (Bloc B: Poste B / Stäubli) are two independent islands with no conveyor bridge connecting them.
+- **Decision:** Model both Montrac rails as strictly intra-bloc loops (`usine40_montrac` rejects any inter-bloc A↔B route fail-closed, and `nl_parser.py` / `safety_logic.py` / `mfja_orchestrator` veto any request to convey parts between Bloc A and Bloc B on Montrac). Route all Bloc A → Bloc B transfers exclusively through TIAGo (`PICK_POSTE_A_DELIVER_POSTE_B` / `tiago_transfer_a_to_b`) between table handoffs `poste_a_out` and `poste_b_in`.
+- **Consequences:** 100% topological fidelity to the physical Room 315 platform, collision-free central floor, and unified neuro-symbolic fail-closed validation across PDDL, simulation, and the React IHM.
 
 ### ADR-003 — Preloaded Visual Workpiece Variants for Real Ogre2 Vision QC
 - **Context:** Dynamic SDF model spawning/deletion during active manipulation cycles can introduce Gazebo physics jitter and nondeterministic Ogre2 texture loading latencies.

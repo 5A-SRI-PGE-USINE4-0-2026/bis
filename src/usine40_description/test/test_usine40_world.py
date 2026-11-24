@@ -175,9 +175,10 @@ def test_preserved_room315_fixtures_shuttles_and_clear_rails():
     assert 'room315_visual_left_obstacle_marker' not in includes
 
 
-def test_stock_expedition_bridge_and_transfer_carriage():
+def test_stock_expedition_and_no_interbloc_conveyor():
     world = _get_world_root()
     models = _models_by_name(world)
+    includes = _includes_by_name(world)
 
     stock = models['usine40_stock_table']
     assert stock.findtext('static', default='').strip().lower() == 'true'
@@ -190,28 +191,46 @@ def test_stock_expedition_bridge_and_transfer_carriage():
         (-16.60, -0.80, 0.0, 0.0, 0.0, 0.0),
     )
 
-    bridge = models['usine40_montrac_bridge']
-    assert bridge.findtext('static', default='').strip().lower() == 'true'
-    assert bridge.findall('.//collision') == [], 'Montrac bridge must be collision-free'
-    _assert_pose_close(
-        _parse_pose(bridge.findtext('pose', '')),
-        (-12.785, -4.515, 0.0, 0.0, 0.0, 0.0),
+    # Bloc A (Poste A) and Bloc B (Poste B) must NOT be linked by any Montrac bridge or conveyor;
+    # TIAGo is the sole physical transporter connecting Bloc A and Bloc B.
+    forbidden_interbloc_entities = {
+        'usine40_montrac_bridge',
+        'usine40_transfer_carriage',
+        'montrac_bridge',
+        'transfer_carriage',
+    }
+    assert forbidden_interbloc_entities.isdisjoint(models.keys()), (
+        f'Forbidden inter-bloc A-B conveyor/bridge models remain: '
+        f'{sorted(forbidden_interbloc_entities & set(models.keys()))}'
     )
+    assert forbidden_interbloc_entities.isdisjoint(includes.keys()), (
+        f'Forbidden inter-bloc A-B conveyor/bridge includes remain: '
+        f'{sorted(forbidden_interbloc_entities & set(includes.keys()))}'
+    )
+    for entity_name in (*models.keys(), *includes.keys()):
+        low = entity_name.lower()
+        assert 'bridge' not in low and 'transfer_carriage' not in low, (
+            f'Unexpected bridge/transfer entity in world: {entity_name}'
+        )
 
-    carriage = models['usine40_transfer_carriage']
-    assert carriage.findtext('static', default='').strip().lower() == 'false'
-    assert carriage.findtext('.//link/gravity', default='').strip().lower() == 'false'
-    assert carriage.findtext('.//link/kinematic', default='').strip().lower() == 'true'
-    _assert_pose_close(
-        _parse_pose(carriage.findtext('pose', '')),
-        (-12.785, -4.515, 0.8393, 0.0, 0.0, 0.0),
-    )
-    bitmasks = [
-        el.text.strip()
-        for el in carriage.findall('.//collision/surface/contact/collide_bitmask')
-        if el.text
-    ]
-    assert bitmasks == ['0x0000']
+    # Ensure no static collidable obstacle blocks TIAGo's north corridor between Bloc A and Bloc B
+    # (X in [-16.00, -9.60], Y in [-2.05, -1.15]).
+    for model_name, model in models.items():
+        if not model.findall('.//collision'):
+            continue
+        bitmasks = [
+            el.text.strip()
+            for el in model.findall('.//collision/surface/contact/collide_bitmask')
+            if el.text
+        ]
+        if bitmasks and all(b == '0x0000' for b in bitmasks):
+            continue
+        mx, my, mz, *_ = _parse_pose(model.findtext('pose', '0 0 0 0 0 0'))
+        if mz < -1.0:
+            continue
+        assert not (-16.00 <= mx <= -9.60 and -2.05 <= my <= -1.15), (
+            f'Collidable model {model_name} at ({mx}, {my}) obstructs TIAGo A-B north corridor'
+        )
 
 
 def test_zed2_poste_a_and_b_rgbd_cameras():

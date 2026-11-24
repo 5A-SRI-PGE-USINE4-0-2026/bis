@@ -4,7 +4,8 @@
 Provides the ``/usine40/tiago/transport`` action server orchestrating
 collision-free north-corridor navigation, ISO/TS 15066 speed & separation
 monitoring, arm/torso/head pick-and-place postures, and workpiece handoffs
-between Stock, Poste A, Poste B, and Expedition.
+across Stock -> Bloc A (Poste A) -> Bloc B (Poste B) -> Expedition.
+TIAGo is the exclusive physical and logical transporter connecting Bloc A and Bloc B.
 """
 
 from __future__ import annotations
@@ -29,20 +30,45 @@ from usine40_interfaces.action import TiagoTransport
 from usine40_interfaces.msg import SafetyStatus, StationStatus
 from usine40_interfaces.srv import AttachWorkpiece, AuthorizeAction
 
+try:
+    from ros_gz_interfaces.msg import Entity
+    from ros_gz_interfaces.srv import SetEntityPose
+
+    _GZ_SET_POSE_AVAILABLE = True
+except ImportError:  # pragma: no cover - optional direct Gazebo fallback
+    Entity = None  # type: ignore[assignment]
+    SetEntityPose = None  # type: ignore[assignment]
+    _GZ_SET_POSE_AVAILABLE = False
+
 from usine40_tiago.nav_controller import (
+    DEFAULT_CARRY_OFFSET,
+    DEFAULT_HANDOFF_ANCHORS,
     DEFAULT_POSTURES,
     DEFAULT_SPAWN_POSE,
     DEFAULT_WAYPOINTS,
     TIAGO_JOINT_NAMES,
     DiffDriveParams,
+    MissionStep,
+    compute_carried_workpiece_pose,
     compute_corridor_path,
     compute_diff_drive_cmd,
     odom_to_world,
+    plan_transport_mission,
     quaternion_to_yaw,
+    resolve_waypoint_name,
     validate_mission,
     validate_tiago_posture,
     yaw_to_quaternion,
 )
+
+
+def _fallback_variant_for_stage(stage: str) -> str:
+    st = str(stage or '').strip().upper()
+    if st in {'IN_TRANSIT_A_TO_B', 'POSTE_B_IN', 'AT_POSTE_B', 'OP1_DONE'}:
+        return 'usine40_part_op1_ok'
+    if st in {'IN_TRANSIT_EXP', 'EXPEDITED', 'SHIPPED'}:
+        return 'usine40_part_ok'
+    return 'usine40_part_raw'
 
 
 class TiagoLogisticsNode(Node):
@@ -66,6 +92,9 @@ class TiagoLogisticsNode(Node):
         self._odom_received: bool = False
         self._gt_pose_received: bool = False
         self._latest_joint_positions: dict[str, float] = {}
+
+        # Standalone Gazebo fallback state (active ONLY when /usine40/workpieces/manage is absent)
+        self._fallback_carried_entity: str = ''
 
         # Live ISO/TS 15066 safety status
         self._estop_active: bool = False
@@ -154,6 +183,13 @@ class TiagoLogisticsNode(Node):
             '/usine40/workpieces/manage',
             callback_group=self._cb_group,
         )
+        self._gz_set_pose_client: Any = None
+        if _GZ_SET_POSE_AVAILABLE and self._world_name:
+            self._gz_set_pose_client = self.create_client(
+                SetEntityPose,
+                f'/world/{self._world_name}/set_pose',
+                callback_group=self._cb_group,
+            )
 
         # Action server
         self._action_server = ActionServer(
@@ -189,8 +225,10 @@ class TiagoLogisticsNode(Node):
     # Parameter declaration & loading
     # ------------------------------------------------------------------
     def _declare_parameters(self) -> None:
+        self.declare_parameter('world_name', 'usine40_room315')
         self.declare_parameter('spawn_pose', list(DEFAULT_SPAWN_POSE))
         self.declare_parameter('world_frame_id', 'world')
+        self.declare_parameter('carry_offset', list(DEFAULT_CARRY_OFFSET))
         self.declare_parameter('odom_topic', '/tiago1/odom')
         self.declare_parameter('cmd_vel_topic', '/tiago1/cmd_vel')
         self.declare_parameter('joint_trajectory_topic', '/tiago1/joint_trajectory')
@@ -226,12 +264,19 @@ class TiagoLogisticsNode(Node):
             self.declare_parameter(f'postures.{name}', list(joints))
 
     def _load_parameters(self) -> None:
+        self._world_name = str(self.get_parameter('world_name').value).strip()
         spawn = self.get_parameter('spawn_pose').value
         self._spawn_x = float(spawn[0])
         self._spawn_y = float(spawn[1])
         self._spawn_z = float(spawn[2])
         self._spawn_yaw = float(spawn[3])
         self._world_frame_id = str(self.get_parameter('world_frame_id').value).strip()
+        carry_off = self.get_parameter('carry_offset').value
+        self._carry_offset = (
+            float(carry_off[0]),
+            float(carry_off[1]),
+            float(carry_off[2]),
+        )
 
         self._odom_topic = str(self.get_parameter('odom_topic').value).strip()
         self._cmd_vel_topic = str(self.get_parameter('cmd_vel_topic').value).strip()
@@ -359,19 +404,51 @@ class TiagoLogisticsNode(Node):
             return (self._world_x, self._world_y, self._world_yaw)
 
     def _publish_world_pose(self) -> None:
-        wx, wy, wyaw = self._get_world_pose()
+        with self._state_lock:
+            wx = self._world_x
+            wy = self._world_y
+            wz = self._world_z
+            wyaw = self._world_yaw
+            carried_entity = self._fallback_carried_entity
+
         msg = PoseStamped()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = self._world_frame_id
         msg.pose.position.x = wx
         msg.pose.position.y = wy
-        msg.pose.position.z = self._world_z
+        msg.pose.position.z = wz
         qx, qy, qz, qw = yaw_to_quaternion(wyaw)
         msg.pose.orientation.x = qx
         msg.pose.orientation.y = qy
         msg.pose.orientation.z = qz
         msg.pose.orientation.w = qw
         self._world_pose_pub.publish(msg)
+
+        if carried_entity:
+            px, py, pz, pyaw = compute_carried_workpiece_pose(
+                wx, wy, wz, wyaw, self._carry_offset
+            )
+            self._dispatch_gazebo_fallback_pose(carried_entity, (px, py, pz, pyaw))
+
+    def _dispatch_gazebo_fallback_pose(
+        self,
+        entity_name: str,
+        pose4d: tuple[float, float, float, float],
+    ) -> None:
+        if self._gz_set_pose_client is None or not self._gz_set_pose_client.service_is_ready():
+            return
+        req = SetEntityPose.Request()
+        req.entity.name = entity_name
+        req.entity.type = Entity.MODEL
+        req.pose.position.x = float(pose4d[0])
+        req.pose.position.y = float(pose4d[1])
+        req.pose.position.z = float(pose4d[2])
+        qx, qy, qz, qw = yaw_to_quaternion(pose4d[3])
+        req.pose.orientation.x = qx
+        req.pose.orientation.y = qy
+        req.pose.orientation.z = qz
+        req.pose.orientation.w = qw
+        self._gz_set_pose_client.call_async(req)
 
     def _set_station_status(
         self,
@@ -492,13 +569,37 @@ class TiagoLogisticsNode(Node):
             self._service_timeout_sec,
             '/usine40/workpieces/manage',
         )
-        if resp is None or not resp.success:
-            msg = resp.message if resp is not None else 'no response'
-            self.get_logger().warning(
-                f'Workpiece ATTACH({part_id} -> {holder}, stage={stage}) failed: {msg}'
-            )
-            return False
-        return True
+        if resp is not None and resp.success:
+            with self._state_lock:
+                self._fallback_carried_entity = ''
+            return True
+
+        # Standalone Gazebo fallback when workpiece_twin_manager_node is not running.
+        entity_name = _fallback_variant_for_stage(stage)
+        norm_holder = str(holder).strip().lower()
+        if norm_holder in {'tiago', 'tiago1', 'tiago_gripper', 'tiago_tray'}:
+            with self._state_lock:
+                self._fallback_carried_entity = entity_name
+                wx, wy, wz, wyaw = (
+                    self._world_x,
+                    self._world_y,
+                    self._world_z,
+                    self._world_yaw,
+                )
+            pose4d = compute_carried_workpiece_pose(wx, wy, wz, wyaw, self._carry_offset)
+            self._dispatch_gazebo_fallback_pose(entity_name, pose4d)
+        else:
+            with self._state_lock:
+                self._fallback_carried_entity = ''
+            anchor = DEFAULT_HANDOFF_ANCHORS.get(norm_holder)
+            if anchor is not None:
+                self._dispatch_gazebo_fallback_pose(entity_name, anchor)
+
+        msg = resp.message if resp is not None else 'no response (used Gazebo fallback if active)'
+        self.get_logger().warning(
+            f'Workpiece ATTACH({part_id} -> {holder}, stage={stage}) twin response: {msg}'
+        )
+        return False
 
     def _move_arm_posture(
         self,
@@ -514,7 +615,6 @@ class TiagoLogisticsNode(Node):
         dur = float(duration_sec if duration_sec is not None else self._arm_motion_duration_sec)
         dur = max(0.2, dur)
 
-        # Wait if human safety stop is active before extending/moving arm.
         ok_clear, msg_clear = self._wait_for_human_safety_clear(goal_handle, progress)
         if not ok_clear:
             return (False, msg_clear)
@@ -541,7 +641,6 @@ class TiagoLogisticsNode(Node):
         )
         self._joint_traj_pub.publish(traj)
 
-        # Monitored settle wait (honoring E-Stop and cancel).
         active_elapsed = 0.0
         step_dt = 0.05
         while active_elapsed < dur:
@@ -604,8 +703,9 @@ class TiagoLogisticsNode(Node):
         goal_handle: Any,
     ) -> tuple[bool, str]:
         """Navigate safely along the north corridor graph to ``goal_wp`` at 20 Hz."""
+        resolved_goal = resolve_waypoint_name(goal_wp, self._waypoints)
         wx, wy, _ = self._get_world_pose()
-        path = compute_corridor_path((wx, wy), goal_wp, self._waypoints)
+        path = compute_corridor_path((wx, wy), resolved_goal, self._waypoints)
         dt = 1.0 / max(5.0, self._control_rate_hz)
         num_wps = max(1, len(path))
 
@@ -725,11 +825,10 @@ class TiagoLogisticsNode(Node):
             return GoalResponse.REJECT
 
         if mission == 'GO_WAYPOINT':
-            wp = str(goal_request.waypoint_name or '').strip()
-            if wp not in self._waypoints:
-                self.get_logger().warning(
-                    f'Rejecting GO_WAYPOINT goal: unknown waypoint {wp!r}.'
-                )
+            try:
+                resolve_waypoint_name(goal_request.waypoint_name, self._waypoints)
+            except ValueError as exc:
+                self.get_logger().warning(f'Rejecting GO_WAYPOINT goal: {exc}')
                 return GoalResponse.REJECT
 
         with self._goal_lock:
@@ -760,6 +859,12 @@ class TiagoLogisticsNode(Node):
 
         try:
             mission = validate_mission(goal.mission)
+            steps = plan_transport_mission(
+                mission,
+                waypoint_name=waypoint_name,
+                waypoints=self._waypoints,
+            )
+
             authorized, reason = self._authorize_mission(mission, part_id, waypoint_name)
             if not authorized:
                 self.get_logger().warning(f'TiagoTransport({mission}) denied: {reason}')
@@ -781,15 +886,7 @@ class TiagoLogisticsNode(Node):
                 detail=f'Executing TIAGo mission {mission}',
             )
 
-            if mission == 'PICK_STOCK_DELIVER_POSTE_A':
-                ok, msg = self._run_pick_stock_deliver_poste_a(part_id, goal_handle)
-            elif mission == 'PICK_POSTE_B_DELIVER_EXPEDITION':
-                ok, msg = self._run_pick_poste_b_deliver_expedition(part_id, goal_handle)
-            elif mission == 'GO_HOME':
-                ok, msg = self._run_go_home(goal_handle)
-            else:
-                ok, msg = self._run_go_waypoint(waypoint_name, goal_handle)
-
+            ok, msg = self._execute_mission_steps(steps, part_id, goal_handle)
             if not ok:
                 return self._finish_aborted_or_canceled(goal_handle, msg, t_start)
 
@@ -826,174 +923,39 @@ class TiagoLogisticsNode(Node):
             with self._goal_lock:
                 self._active_goal = False
 
-    # ------------------------------------------------------------------
-    # Mission sequences
-    # ------------------------------------------------------------------
-    def _run_pick_stock_deliver_poste_a(
+    def _execute_mission_steps(
         self,
+        steps: tuple[MissionStep, ...],
         part_id: str,
         goal_handle: Any,
     ) -> tuple[bool, str]:
-        steps = [
-            lambda: self._move_arm_posture(
-                'stow',
-                phase='STOWING_FOR_TRANSIT',
-                progress=0.03,
-                goal_handle=goal_handle,
-                duration_sec=1.2,
-            ),
-            lambda: self._navigate_to_waypoint(
-                'stock',
-                phase='DRIVING_TO_STOCK',
-                progress_start=0.04,
-                progress_end=0.25,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._move_arm_posture(
-                'reach_table',
-                phase='PICKING_AT_STOCK',
-                progress=0.30,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._attach_step(part_id, 'tiago1', 'IN_TRANSIT_A'),
-            lambda: self._move_arm_posture(
-                'carry',
-                phase='LIFTING_PART',
-                progress=0.40,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._navigate_to_waypoint(
-                'poste_a',
-                phase='DRIVING_TO_POSTE_A',
-                progress_start=0.40,
-                progress_end=0.65,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._move_arm_posture(
-                'reach_table',
-                phase='PLACING_AT_POSTE_A',
-                progress=0.72,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._attach_step(part_id, 'poste_a_in', 'AT_POSTE_A'),
-            lambda: self._move_arm_posture(
-                'stow',
-                phase='STOWING_ARM',
-                progress=0.80,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._navigate_to_waypoint(
-                'corridor_center',
-                phase='STAGING_CORRIDOR_CENTER',
-                progress_start=0.80,
-                progress_end=1.00,
-                goal_handle=goal_handle,
-            ),
-        ]
-        for fn in steps:
-            ok, msg = fn()
+        for step in steps:
+            if step.kind == 'posture':
+                ok, msg = self._move_arm_posture(
+                    step.target,
+                    phase=step.phase,
+                    progress=step.progress_end,
+                    goal_handle=goal_handle,
+                    duration_sec=step.duration_sec,
+                )
+            elif step.kind == 'navigate':
+                ok, msg = self._navigate_to_waypoint(
+                    step.target,
+                    phase=step.phase,
+                    progress_start=step.progress_start,
+                    progress_end=step.progress_end,
+                    goal_handle=goal_handle,
+                )
+            elif step.kind == 'attach':
+                ok, msg = self._attach_step(part_id, step.target, step.stage)
+                if ok:
+                    self._publish_feedback(goal_handle, step.phase, step.progress_end)
+            else:
+                return (False, f'Unsupported mission step kind: {step.kind}')
+
             if not ok:
                 return (False, msg)
         return (True, 'OK')
-
-    def _run_pick_poste_b_deliver_expedition(
-        self,
-        part_id: str,
-        goal_handle: Any,
-    ) -> tuple[bool, str]:
-        steps = [
-            lambda: self._move_arm_posture(
-                'stow',
-                phase='STOWING_FOR_TRANSIT',
-                progress=0.03,
-                goal_handle=goal_handle,
-                duration_sec=1.0,
-            ),
-            lambda: self._navigate_to_waypoint(
-                'poste_b',
-                phase='DRIVING_TO_POSTE_B',
-                progress_start=0.04,
-                progress_end=0.25,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._move_arm_posture(
-                'reach_table',
-                phase='PICKING_AT_POSTE_B',
-                progress=0.30,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._attach_step(part_id, 'tiago1', 'IN_TRANSIT_EXP'),
-            lambda: self._move_arm_posture(
-                'carry',
-                phase='LIFTING_PART',
-                progress=0.40,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._navigate_to_waypoint(
-                'expedition',
-                phase='DRIVING_TO_EXPEDITION',
-                progress_start=0.40,
-                progress_end=0.65,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._move_arm_posture(
-                'reach_table',
-                phase='PLACING_AT_EXPEDITION',
-                progress=0.72,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._attach_step(part_id, 'world_expedition', 'EXPEDITED'),
-            lambda: self._move_arm_posture(
-                'stow',
-                phase='STOWING_ARM',
-                progress=0.80,
-                goal_handle=goal_handle,
-            ),
-            lambda: self._navigate_to_waypoint(
-                'home',
-                phase='RETURNING_HOME',
-                progress_start=0.80,
-                progress_end=1.00,
-                goal_handle=goal_handle,
-            ),
-        ]
-        for fn in steps:
-            ok, msg = fn()
-            if not ok:
-                return (False, msg)
-        return (True, 'OK')
-
-    def _run_go_home(self, goal_handle: Any) -> tuple[bool, str]:
-        ok, msg = self._move_arm_posture(
-            'stow',
-            phase='STOWING_ARM',
-            progress=0.15,
-            goal_handle=goal_handle,
-        )
-        if not ok:
-            return (False, msg)
-        return self._navigate_to_waypoint(
-            'home',
-            phase='RETURNING_HOME',
-            progress_start=0.15,
-            progress_end=1.00,
-            goal_handle=goal_handle,
-        )
-
-    def _run_go_waypoint(
-        self,
-        waypoint_name: str,
-        goal_handle: Any,
-    ) -> tuple[bool, str]:
-        if waypoint_name not in self._waypoints:
-            return (False, f'Unknown waypoint {waypoint_name!r}.')
-        return self._navigate_to_waypoint(
-            waypoint_name,
-            phase=f'DRIVING_TO_{waypoint_name.upper()}',
-            progress_start=0.0,
-            progress_end=1.0,
-            goal_handle=goal_handle,
-        )
 
     def _attach_step(self, part_id: str, holder: str, stage: str) -> tuple[bool, str]:
         if self._is_estop_active():

@@ -16,7 +16,7 @@ La cellule collaborative de la **Salle 315 (MFJA — 3e étage)** combine des ro
 | **Yaskawa HC10 (`yaskawa_hc10_1`)** | Cobot 6 DDL PFL — Poste B | `(-15.16, -3.00, 0.62)` | Contact bras/opérateur, collision avec TIAGo sur `poste_b_out`, collision navette `right:slot_1` |
 | **Stäubli TX2-60L (`staubli1`)** | Robot industriel rapide (ISO 10218-1, non-PFL) — Reprise | `(-15.16, -6.00, 1.00)` | Impact haute énergie, accès interdit en mode automatique |
 | **KUKA KR6 R900 (`kuka1`)** | Robot industriel rapide (extension optionnelle) | `(-10.64, -6.00, 1.00)` | Impact haute énergie, maintenu en position parking si non utilisé |
-| **Montrac Rails G/D + Pont Inter-Cellules** | Navettes motorisées + chariot de transfert | `Y ∈ [-5.60, -3.80]` | Coincement au niveau des aiguillages/butées, déraillement (`FALLING`), conflit chargement bras/navette |
+| **Montrac Boucles Indépendantes A & B** | Navettes motorisées intra-bloc (sans liaison A↔B) | `Y ∈ [-5.60, -3.80]` | Coincement au niveau des aiguillages/butées, déraillement (`FALLING`), conflit chargement bras/navette |
 
 ---
 
@@ -56,11 +56,11 @@ Tout sous-système (L1 Orchestrateur, L3 Manipulation, L4 Montrac, L5 TIAGo, L8 
 
 | Action demandée (`action_type`) | `target_zone` | Conditions requises pour `authorized = true` | Comportement si refusé |
 |---|---|---|---|
-| `tiago_transport` | `corridor_north`, `stock`, `poste_a`, `poste_b`, `expedition` | `estop_active == false` ET `tiago_speed_scale > 0.0` ET zone handoff libre (`poste_a`/`poste_b` non en mouvement sur zone d'échange) | Attente sécurisée ou annulation fail-closed |
-| `manipulation_poste_a` | `poste_a` | `estop_active == false` ET `poste_a_interlock_clear == true` ET TIAGo dégagé de `poste_a_in` | Refus immédiat, bras immobile |
-| `manipulation_poste_b` | `poste_b` | `estop_active == false` ET `poste_b_interlock_clear == true` ET TIAGo dégagé de `poste_b_out` | Refus immédiat, bras immobile |
+| `tiago_transport` (`PICK_POSTE_A_DELIVER_POSTE_B`, etc.) | `corridor_north`, `stock`, `poste_a`, `poste_b`, `expedition` | `estop_active == false` ET `tiago_speed_scale > 0.0` ET zones handoff libres (`poste_a_in`/`poste_a_out`/`poste_b_in`/`poste_b_out` non en mouvement) | Attente sécurisée ou annulation fail-closed |
+| `manipulation_poste_a` | `poste_a` | `estop_active == false` ET `poste_a_interlock_clear == true` ET TIAGo dégagé de `poste_a_in`/`poste_a_out` | Refus immédiat, bras immobile |
+| `manipulation_poste_b` | `poste_b` | `estop_active == false` ET `poste_b_interlock_clear == true` ET TIAGo dégagé de `poste_b_in`/`poste_b_out` | Refus immédiat, bras immobile |
 | `manipulation_staubli` | `staubli` | `estop_active == false` ET `staubli_interlock_clear == true` ET navette droite arrêtée en `slot_3` | Refus immédiat, bras immobile |
-| `montrac_convey` | `montrac_left`, `montrac_bridge`, `montrac_right` | `estop_active == false` ET `montrac_interlock_clear == true` ET bras dégagés des slots | Refus immédiat, navettes en `OFF/WAITING` |
+| `montrac_convey` (intra-bloc uniquement) | `montrac_left` OU `montrac_right` | `estop_active == false` ET `montrac_interlock_clear == true` ET bras dégagés des slots (toute route inter-blocs A↔B rejetée fail-closed) | Refus immédiat, navettes en `OFF/WAITING` |
 | `nl_plan_validate` | `cell_global` | `estop_active == false` ET `1 <= quantity <= 20` ET aucun mot-clé de contournement sécurité | `supervisor_valid = false`, bouton d'approbation désactivé dans l'IHM |
 
 ---

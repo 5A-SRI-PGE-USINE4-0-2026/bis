@@ -764,83 +764,57 @@ export function buildDemoSnapshot(
   }
 
   if (scenario === 'j2-interzones') {
-    // 6-stage J2 flow: Yaskawa A -> Montrac A -> TIAGo Zone A->B -> Montrac B -> Yaskawa B
+    // 3-stage J2 flow: Yaskawa A (poste_a_out) -> TIAGo exclusive transfer A->B -> Yaskawa B (poste_b_in + ZED 2 QC)
     let activeStepIdx = 1;
     let partLocation: CellSnapshot['partLocation'] = 'table_a';
     let yaskawaAPose: CellSnapshot['yaskawaA']['poseTarget'] = 'home';
     let yaskawaBPose: CellSnapshot['yaskawaB']['poseTarget'] = 'home';
     let yaskawaAJoints = JOINTS_HOME;
     let yaskawaBJoints = JOINTS_HOME;
-    let montracAProgress = 0.06;
-    let montracBProgress = 0.06;
-    let tiagoProgress = 0.18;
+    const montracAProgress = 0.06;
+    const montracBProgress = 0.06;
+    let tiagoProgress = 0.25;
 
-    if (phase < 0.18) {
+    if (phase < 0.30) {
       activeStepIdx = 1;
-      const t = phase / 0.18;
+      const t = phase / 0.30;
       partLocation = t < 0.45 ? 'table_a' : 'yaskawa_a';
-      yaskawaAPose = t < 0.45 ? 'table' : 'station_blue';
-      yaskawaAJoints = interpolateJoints(JOINTS_TABLE, JOINTS_BLUE, t);
-    } else if (phase < 0.36) {
+      yaskawaAPose = t < 0.45 ? 'table' : 'tiago_handover';
+      yaskawaAJoints = interpolateJoints(JOINTS_TABLE, JOINTS_HANDOVER, t);
+      tiagoProgress = 0.25;
+    } else if (phase < 0.72) {
       activeStepIdx = 2;
-      const t = (phase - 0.18) / 0.18;
-      partLocation = 'montrac_a';
-      montracAProgress = lerp(0.06, 0.24, t);
-    } else if (phase < 0.62) {
-      activeStepIdx = 3;
-      const t = (phase - 0.36) / 0.26;
+      const t = (phase - 0.30) / 0.42;
       partLocation = 'tiago';
-      montracAProgress = 0.24;
-      tiagoProgress = lerp(0.22, 0.78, t);
+      tiagoProgress = lerp(0.25, 0.75, t);
       yaskawaAPose = t < 0.2 ? 'tiago_handover' : 'home';
       yaskawaAJoints = t < 0.2 ? JOINTS_HANDOVER : JOINTS_HOME;
-    } else if (phase < 0.80) {
-      activeStepIdx = 4;
-      const t = (phase - 0.62) / 0.18;
-      partLocation = 'montrac_b';
-      montracAProgress = 0.24;
-      tiagoProgress = 0.78;
-      montracBProgress = lerp(0.06, 0.24, t);
     } else {
-      activeStepIdx = 5;
-      const t = (phase - 0.80) / 0.20;
+      activeStepIdx = 3;
+      const t = (phase - 0.72) / 0.28;
       partLocation = t < 0.65 ? 'yaskawa_b' : 'table_b';
-      montracAProgress = 0.24;
-      tiagoProgress = lerp(0.78, 0.18, t);
-      montracBProgress = 0.24;
-      yaskawaBPose = t < 0.55 ? 'station_green' : 'table';
-      yaskawaBJoints = interpolateJoints(JOINTS_GREEN, JOINTS_TABLE, t);
+      tiagoProgress = lerp(0.75, 0.50, t);
+      yaskawaBPose = t < 0.5 ? 'tiago_handover' : 'table';
+      yaskawaBJoints = interpolateJoints(JOINTS_HANDOVER, JOINTS_TABLE, t);
     }
 
     const stepDefs: Array<{ label: string; owner: string; detail: string; dur: number }> = [
       {
-        label: 'Prise et dépose initiale en Zone A',
+        label: 'Op1 HC10DT & mise à disposition point TIAGo (poste_a_out)',
         owner: 'Yaskawa HC10DT',
-        detail: 'Chargement du cube sur la navette N1 (station Bleue)',
+        detail: 'Assemblage Bloc A puis dépose en poste_a_out pour prise TIAGo',
         dur: 6.2,
       },
       {
-        label: 'Convoyage local Zone A vers point de transfert',
-        owner: 'Montrac Zone A',
-        detail: 'Acheminement vers la station Verte côté couloir',
-        dur: 5.4,
-      },
-      {
-        label: 'Transit inter-zones par le robot mobile TIAGo',
-        owner: 'TIAGo (Nav2)',
-        detail: 'Navigation autonome dans le couloir central Zone A vers Zone B',
+        label: 'Transport exclusif Bloc A → Bloc B par TIAGo (PICK_POSTE_A_DELIVER_POSTE_B)',
+        owner: 'TIAGo',
+        detail: 'Navigation autonome couloir nord (aucun convoyeur entre Bloc A et Bloc B)',
         dur: 11.8,
       },
       {
-        label: 'Convoyage local Zone B vers poste de reprise',
-        owner: 'Montrac Zone B',
-        detail: 'Navette N2 achemine la pièce vers la station Verte',
-        dur: 5.1,
-      },
-      {
-        label: 'Reprise finale et dépose en Zone B',
-        owner: 'Yaskawa HC10',
-        detail: 'Déchargement du produit fini sur la table du poste B',
+        label: 'Prise poste_b_in, conditionnement Op2 HC10 & contrôle qualité ZED 2',
+        owner: 'Yaskawa HC10 + ZED 2',
+        detail: 'Réception en Bloc B, conditionnement et inspection vision OpenCV',
         dur: 6.0,
       },
     ];
@@ -889,7 +863,7 @@ export function buildDemoSnapshot(
         status: activeStepIdx === 1 ? 'active' : 'ready',
         actionLabel:
           activeStepIdx === 1
-            ? 'Prise du cube et dépose sur la navette N1'
+            ? 'Assemblage Op1 et dépose en poste_a_out pour TIAGo'
             : 'En attente du cycle suivant',
         gripperState: partLocation === 'yaskawa_a' ? 'holding' : 'open',
         carryingPart: partLocation === 'yaskawa_a',
@@ -904,11 +878,11 @@ export function buildDemoSnapshot(
         name: 'Yaskawa HC10',
         model: 'Motoman HC10 (Poste B)',
         zone: 'B',
-        status: activeStepIdx === 5 ? 'active' : 'ready',
+        status: activeStepIdx === 3 ? 'active' : 'ready',
         actionLabel:
-          activeStepIdx === 5
-            ? 'Reprise du cube depuis Montrac B et dépose table B'
-            : 'Prêt pour réception en zone B',
+          activeStepIdx === 3
+            ? 'Prise en poste_b_in, conditionnement Op2 & QC ZED 2'
+            : 'Prêt pour réception TIAGo en Bloc B',
         gripperState: partLocation === 'yaskawa_b' ? 'holding' : 'open',
         carryingPart: partLocation === 'yaskawa_b',
         poseTarget: yaskawaBPose,
@@ -919,14 +893,14 @@ export function buildDemoSnapshot(
       },
       montracA: {
         id: 'montrac_a',
-        name: 'Montrac Zone A',
+        name: 'Montrac Bloc A (Local)',
         zone: 'A',
-        status: activeStepIdx === 2 ? 'active' : 'ready',
-        shuttleId: 'N1',
-        station: montracAProgress < 0.1 ? 'blue' : montracAProgress > 0.21 ? 'green' : 'transit',
+        status: 'ready',
+        shuttleId: 'L1',
+        station: 'blue',
         loopProgress: montracAProgress,
-        speedMmS: activeStepIdx === 2 ? 190 : 0,
-        partPresent: partLocation === 'montrac_a',
+        speedMmS: 0,
+        partPresent: false,
         watchdogOk: true,
         watchdogAgeMs: 22,
         hardwareInterface: 'gz_ros2_control (montrac_description)',
@@ -935,14 +909,14 @@ export function buildDemoSnapshot(
       },
       montracB: {
         id: 'montrac_b',
-        name: 'Montrac Zone B',
+        name: 'Montrac Bloc B (Local)',
         zone: 'B',
-        status: activeStepIdx === 4 ? 'active' : 'ready',
-        shuttleId: 'N2',
-        station: montracBProgress < 0.1 ? 'blue' : montracBProgress > 0.21 ? 'green' : 'transit',
+        status: 'ready',
+        shuttleId: 'R1',
+        station: 'blue',
         loopProgress: montracBProgress,
-        speedMmS: activeStepIdx === 4 ? 190 : 0,
-        partPresent: partLocation === 'montrac_b',
+        speedMmS: 0,
+        partPresent: false,
         watchdogOk: true,
         watchdogAgeMs: 26,
         hardwareInterface: 'gz_ros2_control (montrac_description)',
@@ -951,14 +925,14 @@ export function buildDemoSnapshot(
       },
       tiago: {
         id: 'tiago',
-        name: 'TIAGo',
-        status: activeStepIdx === 3 ? 'active' : 'ready',
+        name: 'TIAGo (Lien A↔B)',
+        status: activeStepIdx === 2 ? 'active' : 'ready',
         actionLabel:
-          activeStepIdx === 3
-            ? 'Navigation autonome Zone A vers Zone B (Nav2)'
-            : activeStepIdx > 3
-              ? 'Transfert effectué — retour point d’attente'
-              : 'En attente de chargement côté Zone A',
+          activeStepIdx === 2
+            ? 'Transport exclusif Bloc A → Bloc B (PICK_POSTE_A_DELIVER_POSTE_B)'
+            : activeStepIdx > 2
+              ? 'Transfert A→B effectué — retour couloir central'
+              : 'Accosté en poste_a_out pour prise TIAGo',
         corridorProgress: tiagoProgress,
         carryingPart: partLocation === 'tiago',
         batteryPct: 84,
@@ -1036,7 +1010,7 @@ export function buildDemoSnapshot(
           timestamp: formatClock(-1),
           level: 'info',
           source: 'Superviseur L1',
-          message: `Étape ${activeStepIdx}/5 en cours : ${stepDefs[activeStepIdx - 1].label}.`,
+          message: `Étape ${activeStepIdx}/${stepDefs.length} en cours : ${stepDefs[activeStepIdx - 1].label}.`,
         },
         {
           id: 'ev-j2-2',
@@ -1364,15 +1338,15 @@ export function buildDemoSnapshot(
     },
     tiago: {
       id: 'tiago',
-      name: 'TIAGo',
-      status: 'out_of_scope',
-      actionLabel: 'Hors chemin critique J1 (réservé au transfert J2)',
-      corridorProgress: 0.05,
+      name: 'TIAGo (Lien A↔B)',
+      status: 'ready',
+      actionLabel: 'Prêt — liaison exclusive Bloc A ↔ Bloc B',
+      corridorProgress: 0.5,
       carryingPart: false,
       batteryPct: 88,
-      navStack: 'Nav2 (inactif sur J1)',
+      navStack: 'TiagoTransport (liaison inter-blocs A↔B)',
       hardwareInterface: 'ros2_control (TIAGo)',
-      rosTopic: '/tiago/amcl_pose',
+      rosTopic: '/usine40/tiago/world_pose',
     },
     kukaA: {
       id: 'kuka_a',

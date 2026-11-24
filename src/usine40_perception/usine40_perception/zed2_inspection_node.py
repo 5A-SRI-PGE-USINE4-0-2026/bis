@@ -201,8 +201,6 @@ def infer_synthetic_scene_from_workpiece(
     # Determine whether the active workpiece is currently physically at this station.
     if norm_station == 'poste_a':
         poste_a_tokens = ('poste_a', 'hc10dt', 'zed2_a', 'station_a')
-        if phase == 'post_op1':
-            poste_a_tokens = poste_a_tokens + ('left_shuttle', 'left_slot')
         holder_match = any(tok in holder_l for tok in poste_a_tokens)
         stage_hint = (not holder_l) and any(tok in stage_l for tok in ('pre_op1', 'post_op1', 'poste_a'))
     else:

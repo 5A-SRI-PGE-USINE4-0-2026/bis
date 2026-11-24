@@ -78,15 +78,15 @@ source install/setup.bash
   ```
 - **Commandes de vérification :**
   ```bash
-  # Exécuter l'opération 1 complète sur Poste A
+  # Exécuter l'opération 1 complète sur Poste A (dépose en poste_a_out pour TIAGo)
   ros2 action send_goal --feedback /usine40/manipulation/poste_a/execute \
     usine40_interfaces/action/ExecuteManipulation \
-    "{station_id: 'poste_a', operation: 'op1_assemble_and_load', part_id: 'DEMO_A', speed_scale: 1.0}"
+    "{station_id: 'poste_a', operation: 'OP1_ASSEMBLE_TO_HANDOFF', part_id: 'DEMO_A', speed_scale: 1.0}"
 
   # Exécuter une reprise de précision sur Stäubli TX2
   ros2 action send_goal --feedback /usine40/manipulation/staubli/execute \
     usine40_interfaces/action/ExecuteManipulation \
-    "{station_id: 'staubli', operation: 'rework_part', part_id: 'DEMO_NOK', speed_scale: 1.0}"
+    "{station_id: 'staubli', operation: 'REWORK_PART', part_id: 'DEMO_NOK', speed_scale: 1.0}"
 
   # Vérifier la parité ROS 1 MotoROS (/yaskawa_LEFT)
   ros2 service call /yaskawa_LEFT/robot_enable std_srvs/srv/Trigger "{}"
@@ -95,36 +95,36 @@ source install/setup.bash
 
 ---
 
-## Lot 4 — Intralogistique Montrac & Pont Inter-Cellules (`usine40_montrac`)
+## Lot 4 — Intralogistique Montrac Intra-Bloc (`usine40_montrac`)
 
-- **Nœuds lancés :** `montrac_sequencer_node` (pilote les boucles gauche/droite `mfja_robot_control_config` et le chariot cinématique `usine40_transfer_carriage`).
+- **Nœuds lancés :** `montrac_sequencer_node` (pilote séparément les boucles locales Zone A et Zone B `mfja_robot_control_config` ; aucun convoyeur ne relie le Bloc A au Bloc B).
 - **Lancement autonome :**
   ```bash
   ros2 launch usine40_bringup lot4_montrac_intralogistics.launch.py use_sim_time:=true
   ```
 - **Commandes de vérification :**
   ```bash
-  # Convoyer une pièce de Poste A (left:slot_1) vers Poste B (right:slot_1) via le pont inter-cellules
+  # Dérouter une pièce NOK en Bloc B vers Stäubli TX2 (right:slot_1 -> right:slot_3)
   ros2 action send_goal --feedback /usine40/montrac/convey \
     usine40_interfaces/action/ConveyPart \
-    "{route: 'poste_a_to_poste_b', part_id: 'P001', speed_mps: 0.45}"
+    "{route: 'POSTE_B_TO_STAUBLI', part_id: 'P002', speed_mps: 0.45}"
 
-  # Dérouter une pièce NOK vers Stäubli TX2 (right:slot_1 -> right:slot_3)
+  # Convoyage intra-Zone A (J1 : Bleu -> Vert)
   ros2 action send_goal --feedback /usine40/montrac/convey \
     usine40_interfaces/action/ConveyPart \
-    "{route: 'poste_b_to_staubli', part_id: 'P002', speed_mps: 0.45}"
+    "{route: 'ZONE_A_BLUE_TO_GREEN', part_id: 'P001', speed_mps: 0.45}"
 
-  # Vérifier la télémétrie du pont et des navettes
-  ros2 topic echo --once /usine40/montrac/bridge_pose
-  ros2 topic echo --once /room_315/rails/left/shuttles/state
+  # Vérifier la télémétrie des navettes locales
+  ros2 topic echo --once /usine40/montrac/status
+  ros2 topic echo --once /room_315/rails/right/shuttles/state
   ```
 - **Tests unitaires hors-ligne :** `pytest -v src/usine40_montrac/test/`
 
 ---
 
-## Lot 5 — Robotique Mobile Collaborative TIAGo (`usine40_tiago`)
+## Lot 5 — Robotique Mobile Collaborative TIAGo & Liaison Exclusive Bloc A ↔ Bloc B (`usine40_tiago`)
 
-- **Nœuds lancés :** `tiago_logistics_node` (navigation autonome en corridor Nord `Y ∈ [-2.25, +2.20]` avec mise à l'échelle dynamique ISO/TS 15066).
+- **Nœuds lancés :** `tiago_logistics_node` (navigation autonome en corridor Nord `Y ∈ [-2.25, +2.20]`, transfert exclusif Bloc A → Bloc B, et mise à l'échelle dynamique ISO/TS 15066).
 - **Lancement autonome :**
   ```bash
   ros2 launch usine40_bringup lot5_tiago_logistics.launch.py use_sim_time:=true
@@ -134,15 +134,20 @@ source install/setup.bash
   # Vérifier la pose monde publiée à 10 Hz
   ros2 topic echo --once /usine40/tiago/world_pose
 
-  # Mission complète : Stock -> Poste A
+  # Mission 1 : Stock -> Poste A
   ros2 action send_goal --feedback /usine40/tiago/transport \
     usine40_interfaces/action/TiagoTransport \
-    "{mission: 'stock_to_poste_a', part_id: 'P001', waypoint_name: ''}"
+    "{mission: 'PICK_STOCK_DELIVER_POSTE_A', part_id: 'P001', waypoint_name: 'poste_a'}"
+
+  # Mission 2 : Transfert inter-blocs exclusif Bloc A (poste_a_out) -> Bloc B (poste_b_in)
+  ros2 action send_goal --feedback /usine40/tiago/transport \
+    usine40_interfaces/action/TiagoTransport \
+    "{mission: 'PICK_POSTE_A_DELIVER_POSTE_B', part_id: 'P001', waypoint_name: 'poste_b'}"
 
   # Retour au point de veille central
   ros2 action send_goal --feedback /usine40/tiago/transport \
     usine40_interfaces/action/TiagoTransport \
-    "{mission: 'go_home', part_id: '', waypoint_name: 'home'}"
+    "{mission: 'GO_HOME', part_id: '', waypoint_name: 'home'}"
   ```
 - **Tests unitaires hors-ligne :** `pytest -v src/usine40_tiago/test/`
 
@@ -156,15 +161,15 @@ ros2 launch usine40_bringup mvp_single_station.launch.py gui:=true enable_hmi:=t
 ```
 Idéal pour la démonstration incrémentale **Release 1 / Release 3** ou sur machine aux ressources CPU/GPU limitées.
 
-### Combinaison B — Scénario Complet Usine 4.0 (L1 à L8 + 5 Robots + Rails G/D + Pont + ZED 2 A/B + IHM)
+### Combinaison B — Scénario Complet Usine 4.0 (L1 à L8 + 5 Robots + TIAGo A→B + ZED 2 A/B + IHM + WS :9090)
 ```bash
 # Mode GUI complet
 ros2 launch usine40_bringup full_usine40_sim.launch.py \
-  gui:=true start_paused:=false enable_hmi:=true hmi_port:=8080 enable_l8:=true
+  gui:=true start_paused:=false enable_hmi:=true hmi_port:=8080 ws_port:=9090 enable_l8:=true
 
 # Mode headless CI / serveur sans affichage graphique
 ros2 launch usine40_bringup full_usine40_sim.launch.py \
-  gui:=false start_paused:=false enable_hmi:=true enable_l8:=true
+  gui:=false start_paused:=false enable_hmi:=true hmi_port:=8080 ws_port:=9090 enable_l8:=true
 ```
 
 ### Combinaison C — Validation Bout-en-Bout Automatisée
@@ -175,16 +180,19 @@ python3 scripts/run_e2e_demo.py
 
 ---
 
-## Lot 7 — Tableau de Bord Web IHM Industrie 4.0 (`usine40_hmi`)
+## Lot 7 — IHM Web React/Vite, Pont WebSocket `:9090` & Serveur SCADA `:8080` (`mfja_orchestrator` + `usine40_hmi`)
 
-- **Nœud lancé :** `hmi_server_node` (serveur HTTP `ThreadingHTTPServer` sans dépendance externe, port configurable).
+- **Nœuds lancés :** `hmi_server_node` (`:8080` API REST, flux MJPEG ZED 2, et bundle React compilé sur `/ihm/`) + `mfja_orchestrator` (`ws://0.0.0.0:9090` pont rosbridge v2 bidirectionnel synchronisé en direct avec `/usine40/*`).
 - **Lancement autonome (avec ou sans ROS 2) :**
   ```bash
-  # Mode ROS 2 connecté
-  ros2 launch usine40_bringup lot7_hmi_dashboard.launch.py port:=8080
+  # Mode ROS 2 connecté complet (:8080 + WS :9090)
+  ros2 launch usine40_bringup lot7_hmi_dashboard.launch.py port:=8080 ws_port:=9090 gz_sim:=true
+
+  # Mode développement Vite de l'IHM React (:5173 connectée sur ws://localhost:9090)
+  npm run dev
 
   # Mode aperçu autonome hors-ligne (sans Gazebo ni ROS 2)
-  python3 src/usine40_hmi/usine40_hmi/hmi_server_node.py --standalone --port 8080
+  python3 scripts/run_orchestrator.py --standalone --gz-sim true
   ```
 - **Accès navigateur & vérification API :**
   ```bash

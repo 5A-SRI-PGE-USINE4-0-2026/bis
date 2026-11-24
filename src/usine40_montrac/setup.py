@@ -22,8 +22,8 @@ setup(
     maintainer='UPSSITECH SRI Usine 4.0 Team',
     maintainer_email='sri@upssitech.fr',
     description=(
-        'Lot 4 — Montrac intralogistics sequencer and inter-cell transfer '
-        'bridge controller for Usine 4.0 Collaborative (MFJA Room 315).'
+        'Lot 4 — Intra-bloc Montrac intralogistics sequencer for physically '
+        'separated Bloc A (Left) and Bloc B (Right) loops in Usine 4.0 Collaborative (MFJA Room 315).'
     ),
     license='Apache-2.0',
     tests_require=['pytest'],

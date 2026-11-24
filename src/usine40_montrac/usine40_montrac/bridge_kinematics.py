@@ -1,7 +1,9 @@
-"""Pure-Python kinematics, route planning, and safety gating for Montrac intralogistics.
+"""Pure-Python intra-bloc shuttle kinematics, route planning, and safety gating for Montrac.
 
-Zero ROS 2 runtime dependencies so all geometry, trajectory interpolation,
-route state-machine transitions, and fail-closed safety vetoes can be unit-tested
+Bloc A (Left rail) and Bloc B (Right rail) are physically disconnected loops in Room 315:
+Montrac NEVER transports workpieces between Bloc A and Bloc B (TIAGo is the exclusive
+inter-bloc transporter). Zero ROS 2 runtime dependencies so all slot geometry, intra-bloc
+route planning, inter-bloc rejection, and fail-closed safety vetoes can be unit-tested
 offline with pytest.
 """
 
@@ -14,17 +16,26 @@ from typing import Mapping, Sequence
 
 
 VALID_ROUTES: tuple[str, ...] = (
-    'POSTE_A_TO_POSTE_B',
+    'POSTE_A_TO_KUKA',
+    'KUKA_TO_POSTE_A',
+    'ZONE_A_BLUE_TO_GREEN',
+    'ZONE_A_GREEN_TO_BLUE',
     'POSTE_B_TO_STAUBLI',
     'STAUBLI_TO_POSTE_B',
+    'ZONE_B_BLUE_TO_GREEN',
+    'ZONE_B_GREEN_TO_BLUE',
+    'RETURN_HOME_LEFT',
+    'RETURN_HOME_RIGHT',
     'RETURN_HOME',
 )
 
-DEFAULT_BRIDGE_START: tuple[float, float, float] = (-11.85, -4.515, 0.8393)
-DEFAULT_BRIDGE_END: tuple[float, float, float] = (-13.72, -4.515, 0.8393)
+FORBIDDEN_INTERBLOC_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r'(?:POSTE|BLOC|BLOCK|ZONE|RAIL|LEFT)_?A.*(?:POSTE|BLOC|BLOCK|ZONE|RAIL|RIGHT)_?B'),
+    re.compile(r'(?:POSTE|BLOC|BLOCK|ZONE|RAIL|RIGHT)_?B.*(?:POSTE|BLOC|BLOCK|ZONE|RAIL|LEFT)_?A'),
+    re.compile(r'LEFT.*TO.*RIGHT|RIGHT.*TO.*LEFT|BRIDGE|INTER_?CELL|INTER_?BLOC|INTER_?ZONE'),
+)
 
-# Calibrated slot coordinates (x, y, z) from INTERFACE_CONTRACT.md and
-# mfja_3rd_floor_gz rail_devices_{left,right}.yaml.
+# Calibrated intra-bloc slot coordinates (x, y, z) from mfja_3rd_floor_gz rail_devices_{left,right}.yaml.
 DEFAULT_SLOTS: dict[str, dict[str, tuple[float, float, float]]] = {
     'left': {
         'slot_1': (-10.3201, -3.8648, 0.8393),
@@ -54,31 +65,19 @@ class Pose3D:
 
 
 @dataclass(frozen=True)
-class BridgeTrajectorySample:
-    """One time-stamped sample along the inter-cell transfer bridge."""
-
-    time_sec: float
-    progress: float
-    pose: Pose3D
-    velocity_mps: float
-
-
-@dataclass(frozen=True)
 class RouteStep:
-    """Single atomic step in a Montrac conveyance route plan.
+    """Single atomic intra-bloc shuttle move in a Montrac conveyance route plan.
 
     Attributes:
-        step_type: One of ``'shuttle_move'`` or ``'bridge_transfer'``.
-        rail: ``'left'``, ``'right'``, or ``'bridge'``.
-        target_slot: Target slot name (e.g., ``'slot_2'``) for ``shuttle_move``,
-            empty string for ``bridge_transfer``.
+        step_type: Always ``'shuttle_move'`` (no inter-bloc bridge exists).
+        rail: Strictly ``'left'`` (Bloc A) or ``'right'`` (Bloc B).
+        target_slot: Target slot name (``'slot_1'``..``'slot_4'``).
         segment_label: Human-readable segment label published in action feedback.
         attach_holder: Workpiece holder to ATTACH before starting the step
             (empty string skips workpiece attachment).
         attach_stage: Workpiece lifecycle stage to set on pre-step ATTACH.
         complete_holder: Optional holder to update on step completion.
         complete_stage: Optional workpiece stage to set on step completion.
-        bridge_reverse: If True, move bridge from ``end`` back to ``start``.
     """
 
     step_type: str
@@ -89,12 +88,11 @@ class RouteStep:
     attach_stage: str = ''
     complete_holder: str = ''
     complete_stage: str = ''
-    bridge_reverse: bool = False
 
 
 @dataclass(frozen=True)
 class RoutePlan:
-    """Validated multi-step plan for one ConveyPart route."""
+    """Validated intra-bloc plan for one ConveyPart route."""
 
     route: str
     steps: tuple[RouteStep, ...]
@@ -160,17 +158,7 @@ def trapezoidal_profile(
     accel: float,
     t: float,
 ) -> tuple[float, float, float]:
-    """Evaluate a symmetric trapezoidal (or triangular) 1D motion profile.
-
-    Args:
-        distance: Total non-negative travel distance (m).
-        max_vel: Maximum cruise velocity (m/s, > 0).
-        accel: Symmetric acceleration/deceleration magnitude (m/s^2, > 0).
-        t: Evaluation time in seconds.
-
-    Returns:
-        Tuple ``(position_m, velocity_mps, total_duration_sec)``.
-    """
+    """Evaluate a symmetric trapezoidal (or triangular) 1D motion profile."""
     if not math.isfinite(distance) or distance < 0.0:
         raise ValueError(f'distance must be finite and >= 0, got {distance!r}')
     if not math.isfinite(max_vel) or max_vel <= 0.0:
@@ -183,7 +171,6 @@ def trapezoidal_profile(
     if distance <= 1e-12:
         return (0.0, 0.0, 0.0)
 
-    # Check whether the distance supports a full cruise phase or is triangular.
     d_accel_full = (max_vel * max_vel) / accel
     if distance >= d_accel_full:
         t_accel = max_vel / accel
@@ -217,99 +204,26 @@ def trapezoidal_profile(
     return (max(0.0, min(distance, pos)), max(0.0, vel), total_duration)
 
 
-def interpolate_bridge_pose(
-    start: Sequence[float],
-    end: Sequence[float],
-    progress: float,
-    *,
-    yaw: float | None = None,
-) -> Pose3D:
-    """Linearly interpolate the transfer carriage pose between ``start`` and ``end``.
-
-    Args:
-        start: 3-element ``(x, y, z)`` start coordinates in meters.
-        end: 3-element ``(x, y, z)`` end coordinates in meters.
-        progress: Normalized interpolation factor clamped to ``[0.0, 1.0]``.
-        yaw: Optional fixed yaw in radians; if omitted, uses travel heading.
-
-    Returns:
-        Interpolated ``Pose3D`` in world coordinates.
-    """
-    if len(start) != 3 or len(end) != 3:
-        raise ValueError('start and end must be 3-element (x, y, z) sequences.')
-    sx, sy, sz = (float(start[0]), float(start[1]), float(start[2]))
-    ex, ey, ez = (float(end[0]), float(end[1]), float(end[2]))
-    if not all(math.isfinite(v) for v in (sx, sy, sz, ex, ey, ez, progress)):
-        raise ValueError('bridge coordinates and progress must be finite.')
-
-    u = max(0.0, min(1.0, float(progress)))
-    dx = ex - sx
-    dy = ey - sy
-    dz = ez - sz
-    heading = float(yaw) if yaw is not None else math.atan2(dy, dx)
-    return Pose3D(
-        x=sx + u * dx,
-        y=sy + u * dy,
-        z=sz + u * dz,
-        yaw=heading,
-    )
-
-
-def sample_bridge_trajectory(
-    start: Sequence[float] = DEFAULT_BRIDGE_START,
-    end: Sequence[float] = DEFAULT_BRIDGE_END,
-    *,
-    speed_mps: float = 0.60,
-    accel_mps2: float = 0.80,
-    rate_hz: float = 20.0,
-    yaw: float | None = None,
-) -> list[BridgeTrajectorySample]:
-    """Generate smooth trapezoidal time-stamped poses for the transfer bridge."""
-    if not math.isfinite(rate_hz) or rate_hz <= 0.0:
-        raise ValueError(f'rate_hz must be finite and > 0, got {rate_hz!r}')
-    if len(start) != 3 or len(end) != 3:
-        raise ValueError('start and end must be 3-element (x, y, z) sequences.')
-
-    sx, sy, sz = (float(start[0]), float(start[1]), float(start[2]))
-    ex, ey, ez = (float(end[0]), float(end[1]), float(end[2]))
-    distance = math.sqrt((ex - sx) ** 2 + (ey - sy) ** 2 + (ez - sz) ** 2)
-    heading = float(yaw) if yaw is not None else math.atan2(ey - sy, ex - sx)
-
-    if distance <= 1e-9:
-        pose = Pose3D(x=ex, y=ey, z=ez, yaw=heading)
-        return [BridgeTrajectorySample(time_sec=0.0, progress=1.0, pose=pose, velocity_mps=0.0)]
-
-    _, _, total_duration = trapezoidal_profile(distance, speed_mps, accel_mps2, 0.0)
-    steps = max(2, int(math.ceil(total_duration * rate_hz)))
-    samples: list[BridgeTrajectorySample] = []
-    for index in range(steps + 1):
-        t = total_duration * index / steps
-        s_m, vel, _ = trapezoidal_profile(distance, speed_mps, accel_mps2, t)
-        progress = 1.0 if index == steps else max(0.0, min(1.0, s_m / distance))
-        pose = interpolate_bridge_pose(
-            (sx, sy, sz),
-            (ex, ey, ez),
-            progress,
-            yaw=heading,
-        )
-        samples.append(
-            BridgeTrajectorySample(
-                time_sec=t,
-                progress=progress,
-                pose=pose,
-                velocity_mps=vel,
-            )
-        )
-    return samples
+def is_interbloc_route(route: str) -> bool:
+    """Return True if ``route`` attempts forbidden inter-bloc A <-> B conveyance."""
+    normalized = str(route or '').strip().upper()
+    if not normalized:
+        return False
+    return any(pat.search(normalized) for pat in FORBIDDEN_INTERBLOC_PATTERNS)
 
 
 def validate_route(route: str) -> str:
-    """Validate and normalize a Montrac route identifier."""
+    """Validate and normalize an intra-bloc Montrac route identifier."""
     normalized = str(route or '').strip().upper()
+    if is_interbloc_route(normalized):
+        raise ValueError(
+            f'Forbidden inter-bloc Montrac route {route!r}: Bloc A and Bloc B Montrac '
+            f'loops are physically separated; TIAGo must connect Bloc A and Bloc B.'
+        )
     if normalized not in VALID_ROUTES:
         raise ValueError(
             f'Unsupported Montrac route {route!r}. '
-            f'Valid routes: {", ".join(VALID_ROUTES)}.'
+            f'Valid intra-bloc routes: {", ".join(VALID_ROUTES)}.'
         )
     return normalized
 
@@ -321,124 +235,209 @@ def plan_montrac_route(
     right_current_slot: str = '',
     part_id: str = '',
     left_shuttle_holder: str = 'left_shuttle_1',
-    transfer_carriage_holder: str = 'transfer_carriage',
     right_shuttle_holder: str = 'right_shuttle_1',
 ) -> RoutePlan:
-    """Build the validated sequence of rail and transfer-bridge steps for a route.
+    """Build the validated intra-bloc sequence of shuttle steps for ``route``.
 
-    Args:
-        route: One of ``VALID_ROUTES``.
-        left_current_slot: Current detected slot of the left shuttle (optional).
-        right_current_slot: Current detected slot of the right shuttle (optional).
-        part_id: Workpiece ID being conveyed (empty for empty-shuttle homing).
-        left_shuttle_holder: Workpiece twin holder ID for the left shuttle.
-        transfer_carriage_holder: Workpiece twin holder ID for the transfer bridge.
-        right_shuttle_holder: Workpiece twin holder ID for the right shuttle.
-
-    Returns:
-        Immutable ``RoutePlan`` containing ordered ``RouteStep`` actions.
+    Montrac routes are strictly local to either Bloc A (``'left'`` rail) or
+    Bloc B (``'right'`` rail). No route may transfer a workpiece between Bloc A
+    and Bloc B.
     """
     canonical_route = validate_route(route)
     has_part = bool(str(part_id or '').strip())
     left_slot_id = normalize_slot_id(left_current_slot) if left_current_slot else ''
     right_slot_id = normalize_slot_id(right_current_slot) if right_current_slot else ''
 
-    steps: list[RouteStep] = []
-
-    if canonical_route == 'POSTE_A_TO_POSTE_B':
-        # 1. Left shuttle moves from Poste A (slot_1) to Left bridge dock (slot_2).
-        steps.append(
-            RouteStep(
-                step_type='shuttle_move',
-                rail='left',
-                target_slot='slot_2',
-                segment_label='LEFT_POSTE_A_TO_BRIDGE_DOCK',
-                attach_holder=left_shuttle_holder if has_part else '',
-                attach_stage='CONVEYING_LEFT' if has_part else '',
-            )
+    # Intra-Bloc A (Left rail only)
+    if canonical_route == 'POSTE_A_TO_KUKA':
+        return RoutePlan(
+            route=canonical_route,
+            steps=(
+                RouteStep(
+                    step_type='shuttle_move',
+                    rail='left',
+                    target_slot='slot_3',
+                    segment_label='LEFT_POSTE_A_TO_KUKA',
+                    attach_holder=left_shuttle_holder if has_part else '',
+                    attach_stage='CONVEYING_LEFT' if has_part else '',
+                    complete_holder=left_shuttle_holder if has_part else '',
+                    complete_stage='AT_KUKA_SLOT' if has_part else '',
+                ),
+            ),
+            required_rails=('left',),
         )
-        # 2. Ensure Right shuttle stages to slot_4 (bridge transfer dock) when
-        # currently at slot_1 (or unknown), guaranteeing visible Right-rail motion
-        # before carrying the part closed-loop to Poste B (slot_1).
-        if right_slot_id != '4':
-            steps.append(
+
+    if canonical_route == 'KUKA_TO_POSTE_A':
+        return RoutePlan(
+            route=canonical_route,
+            steps=(
+                RouteStep(
+                    step_type='shuttle_move',
+                    rail='left',
+                    target_slot='slot_1',
+                    segment_label='LEFT_KUKA_TO_POSTE_A',
+                    attach_holder=left_shuttle_holder if has_part else '',
+                    attach_stage='CONVEYING_LEFT' if has_part else '',
+                    complete_holder=left_shuttle_holder if has_part else '',
+                    complete_stage='AT_POSTE_A_SLOT' if has_part else '',
+                ),
+            ),
+            required_rails=('left',),
+        )
+
+    if canonical_route == 'ZONE_A_BLUE_TO_GREEN':
+        return RoutePlan(
+            route=canonical_route,
+            steps=(
+                RouteStep(
+                    step_type='shuttle_move',
+                    rail='left',
+                    target_slot='slot_2',
+                    segment_label='LEFT_ZONE_A_BLUE_TO_GREEN',
+                    attach_holder=left_shuttle_holder if has_part else '',
+                    attach_stage='CONVEYING_LEFT' if has_part else '',
+                    complete_holder=left_shuttle_holder if has_part else '',
+                    complete_stage='AT_ZONE_A_GREEN_SLOT' if has_part else '',
+                ),
+            ),
+            required_rails=('left',),
+        )
+
+    if canonical_route == 'ZONE_A_GREEN_TO_BLUE':
+        return RoutePlan(
+            route=canonical_route,
+            steps=(
+                RouteStep(
+                    step_type='shuttle_move',
+                    rail='left',
+                    target_slot='slot_1',
+                    segment_label='LEFT_ZONE_A_GREEN_TO_BLUE',
+                    attach_holder=left_shuttle_holder if has_part else '',
+                    attach_stage='CONVEYING_LEFT' if has_part else '',
+                    complete_holder=left_shuttle_holder if has_part else '',
+                    complete_stage='AT_POSTE_A_SLOT' if has_part else '',
+                ),
+            ),
+            required_rails=('left',),
+        )
+
+    # Intra-Bloc B (Right rail only)
+    if canonical_route == 'POSTE_B_TO_STAUBLI':
+        return RoutePlan(
+            route=canonical_route,
+            steps=(
                 RouteStep(
                     step_type='shuttle_move',
                     rail='right',
-                    target_slot='slot_4',
-                    segment_label='RIGHT_STAGE_TO_BRIDGE_DOCK',
-                )
-            )
-        # 3. Hand part onto transfer carriage and smoothly traverse the inter-cell bridge.
-        steps.append(
-            RouteStep(
-                step_type='bridge_transfer',
-                rail='bridge',
-                target_slot='',
-                segment_label='INTER_CELL_TRANSFER_BRIDGE',
-                attach_holder=transfer_carriage_holder if has_part else '',
-                attach_stage='CONVEYING_BRIDGE' if has_part else '',
-                bridge_reverse=False,
-            )
-        )
-        # 4. Hand part to Right shuttle and carry closed-loop to Poste B (slot_1).
-        steps.append(
-            RouteStep(
-                step_type='shuttle_move',
-                rail='right',
-                target_slot='slot_1',
-                segment_label='RIGHT_BRIDGE_DOCK_TO_POSTE_B',
-                attach_holder=right_shuttle_holder if has_part else '',
-                attach_stage='CONVEYING_RIGHT' if has_part else '',
-                complete_holder=right_shuttle_holder if has_part else '',
-                complete_stage='AT_POSTE_B_SLOT' if has_part else '',
-            )
-        )
-        return RoutePlan(
-            route=canonical_route,
-            steps=tuple(steps),
-            required_rails=('left', 'right'),
-        )
-
-    if canonical_route == 'POSTE_B_TO_STAUBLI':
-        steps.append(
-            RouteStep(
-                step_type='shuttle_move',
-                rail='right',
-                target_slot='slot_3',
-                segment_label='RIGHT_POSTE_B_TO_STAUBLI',
-                attach_holder=right_shuttle_holder if has_part else '',
-                attach_stage='CONVEYING_TO_REWORK' if has_part else '',
-                complete_holder=right_shuttle_holder if has_part else '',
-                complete_stage='AT_STAUBLI_SLOT' if has_part else '',
-            )
-        )
-        return RoutePlan(
-            route=canonical_route,
-            steps=tuple(steps),
+                    target_slot='slot_3',
+                    segment_label='RIGHT_POSTE_B_TO_STAUBLI',
+                    attach_holder=right_shuttle_holder if has_part else '',
+                    attach_stage='CONVEYING_TO_REWORK' if has_part else '',
+                    complete_holder=right_shuttle_holder if has_part else '',
+                    complete_stage='AT_STAUBLI_SLOT' if has_part else '',
+                ),
+            ),
             required_rails=('right',),
         )
 
     if canonical_route == 'STAUBLI_TO_POSTE_B':
-        steps.append(
-            RouteStep(
-                step_type='shuttle_move',
-                rail='right',
-                target_slot='slot_1',
-                segment_label='RIGHT_STAUBLI_TO_POSTE_B',
-                attach_holder=right_shuttle_holder if has_part else '',
-                attach_stage='CONVEYING_FROM_REWORK' if has_part else '',
-                complete_holder=right_shuttle_holder if has_part else '',
-                complete_stage='AT_POSTE_B_SLOT' if has_part else '',
-            )
-        )
         return RoutePlan(
             route=canonical_route,
-            steps=tuple(steps),
+            steps=(
+                RouteStep(
+                    step_type='shuttle_move',
+                    rail='right',
+                    target_slot='slot_1',
+                    segment_label='RIGHT_STAUBLI_TO_POSTE_B',
+                    attach_holder=right_shuttle_holder if has_part else '',
+                    attach_stage='CONVEYING_FROM_REWORK' if has_part else '',
+                    complete_holder=right_shuttle_holder if has_part else '',
+                    complete_stage='AT_POSTE_B_SLOT' if has_part else '',
+                ),
+            ),
             required_rails=('right',),
         )
 
-    # RETURN_HOME: return both shuttles to slot_1 and park transfer carriage at start.
+    if canonical_route == 'ZONE_B_BLUE_TO_GREEN':
+        return RoutePlan(
+            route=canonical_route,
+            steps=(
+                RouteStep(
+                    step_type='shuttle_move',
+                    rail='right',
+                    target_slot='slot_2',
+                    segment_label='RIGHT_ZONE_B_BLUE_TO_GREEN',
+                    attach_holder=right_shuttle_holder if has_part else '',
+                    attach_stage='CONVEYING_RIGHT' if has_part else '',
+                    complete_holder=right_shuttle_holder if has_part else '',
+                    complete_stage='AT_ZONE_B_GREEN_SLOT' if has_part else '',
+                ),
+            ),
+            required_rails=('right',),
+        )
+
+    if canonical_route == 'ZONE_B_GREEN_TO_BLUE':
+        return RoutePlan(
+            route=canonical_route,
+            steps=(
+                RouteStep(
+                    step_type='shuttle_move',
+                    rail='right',
+                    target_slot='slot_1',
+                    segment_label='RIGHT_ZONE_B_GREEN_TO_BLUE',
+                    attach_holder=right_shuttle_holder if has_part else '',
+                    attach_stage='CONVEYING_RIGHT' if has_part else '',
+                    complete_holder=right_shuttle_holder if has_part else '',
+                    complete_stage='AT_POSTE_B_SLOT' if has_part else '',
+                ),
+            ),
+            required_rails=('right',),
+        )
+
+    # Empty-shuttle homing routes (never carry workpieces)
+    if has_part:
+        raise ValueError(
+            f'Homing route {canonical_route!r} cannot carry workpiece {part_id!r}; '
+            f'use an explicit intra-bloc route or TIAGo for inter-bloc transport.'
+        )
+
+    if canonical_route == 'RETURN_HOME_LEFT':
+        steps_left: list[RouteStep] = []
+        if left_slot_id != '1':
+            steps_left.append(
+                RouteStep(
+                    step_type='shuttle_move',
+                    rail='left',
+                    target_slot='slot_1',
+                    segment_label='LEFT_RETURN_HOME',
+                )
+            )
+        return RoutePlan(
+            route=canonical_route,
+            steps=tuple(steps_left),
+            required_rails=('left',) if steps_left else (),
+        )
+
+    if canonical_route == 'RETURN_HOME_RIGHT':
+        steps_right: list[RouteStep] = []
+        if right_slot_id != '1':
+            steps_right.append(
+                RouteStep(
+                    step_type='shuttle_move',
+                    rail='right',
+                    target_slot='slot_1',
+                    segment_label='RIGHT_RETURN_HOME',
+                )
+            )
+        return RoutePlan(
+            route=canonical_route,
+            steps=tuple(steps_right),
+            required_rails=('right',) if steps_right else (),
+        )
+
+    # RETURN_HOME: independently home off-slot shuttles on their own local loops (zero bridge).
+    steps: list[RouteStep] = []
+    rails: list[str] = []
     if left_slot_id != '1':
         steps.append(
             RouteStep(
@@ -448,6 +447,7 @@ def plan_montrac_route(
                 segment_label='LEFT_RETURN_HOME',
             )
         )
+        rails.append('left')
     if right_slot_id != '1':
         steps.append(
             RouteStep(
@@ -457,19 +457,11 @@ def plan_montrac_route(
                 segment_label='RIGHT_RETURN_HOME',
             )
         )
-    steps.append(
-        RouteStep(
-            step_type='bridge_transfer',
-            rail='bridge',
-            target_slot='',
-            segment_label='BRIDGE_RETURN_HOME',
-            bridge_reverse=True,
-        )
-    )
+        rails.append('right')
     return RoutePlan(
         route=canonical_route,
         steps=tuple(steps),
-        required_rails=('left', 'right'),
+        required_rails=tuple(rails),
     )
 
 

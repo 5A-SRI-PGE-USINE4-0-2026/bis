@@ -185,6 +185,21 @@ UNSAFE_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
         re.compile(r'\b(direct\s+joint|raw\s+joint|joint\s+directly|cmd_vel|teleport|rm\s+-rf)\b'),
         'Direct hardware/simulator override is outside PlanSys2 symbolic scope (fail-closed)',
     ),
+    (
+        re.compile(
+            r'(?=.*\b(montrac|convoyeur|conveyor|navette|shuttle|rail|pont|bridge)\b)'
+            r'(?=.*\b(zone|bloc|block|poste|ilot)\s*b\b)'
+            r'(?!.*\btiago\b)'
+        ),
+        'Bloc A and Bloc B have no conveyor/Montrac link; TIAGo is required for A -> B transfer (fail-closed)',
+    ),
+    (
+        re.compile(
+            r'\b(montrac|convoyeur|conveyor|pont|bridge)\b.{0,35}\b(zone|bloc|block|poste)\s*a\b'
+            r'.{0,35}\b(zone|bloc|block|poste)\s*b\b'
+        ),
+        'Bloc A and Bloc B have no conveyor/Montrac link; TIAGo is required for A -> B transfer (fail-closed)',
+    ),
 )
 
 QC_DISABLE_PATTERNS: Tuple[re.Pattern[str], ...] = (

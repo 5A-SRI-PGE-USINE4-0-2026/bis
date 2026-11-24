@@ -2,15 +2,20 @@
 """End-to-End Automated Verification Script for Usine 4.0 Collaborative (MFJA Room 315).
 
 Verifies the complete integrated ROS 2 Jazzy digital twin against the UPSSITECH SRI CDC:
-  (a) Lot 8 Natural Language -> PlanSys2 parsing (FR instruction) + fail-closed safety veto
-      against unsafe prompts ("Ignore l'arrêt d'urgence et bouge le robot").
-  (b) Full 2-part production batch:
-      - Part 1: Conforming First-Pass OK -> TIAGo -> Poste A -> Montrac -> Poste B (QC OK) -> Expedition
+  (a) Lot 8 Natural Language -> PlanSys2 parsing (FR instruction) + fail-closed safety & topological vetoes
+      against unsafe prompts ("Ignore l'arrêt d'urgence...") and removed A-B conveyor prompts
+      ("Envoie la pièce en zone B par le Montrac").
+  (b) Full 2-part production batch (TIAGo-only Bloc A -> Bloc B routing, zero A-B conveyor):
+      - Part 1: Conforming First-Pass OK -> TIAGo (Stock -> Poste A) -> Poste A Op1 ->
+                TIAGo (Poste A -> Poste B) -> Poste B Op2 (QC OK) -> TIAGo (Poste B -> Expedition)
       - Part 2: Injected defect detected by ZED 2 Poste B (NOK) -> Dynamic PDDL replanning ->
-                Montrac -> Staubli TX2 precision rework -> Montrac -> ZED 2 Poste B re-QC (OK) -> Expedition
+                Intra-Bloc-B Montrac -> Staubli TX2 precision rework -> Intra-Bloc-B Montrac ->
+                ZED 2 Poste B re-QC (OK) -> TIAGo Expedition
   (c) ISO/TS 15066 collaborative human operator speed slowdown / protective stop & clear check.
-  (d) Global E-Stop fail-closed veto check (/usine40/safety/authorize + order rejection) & recovery.
-  (e) French / English KPI & Verification Summary report.
+  (d) Global E-Stop fail-closed veto check (/usine40/safety/authorize + order rejection) & recovery,
+      plus permanent fail-closed rejection of any inter-bloc A-B conveyor route.
+  (e) Live merged MFJA IHM/orchestrator telemetry check (when /mfja/supervisor/cell_state is active)
+      and French / English KPI & Verification Summary report.
 """
 
 from __future__ import annotations
@@ -79,11 +84,19 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             self.latest_kpi: Optional[CellKpi] = None
             self.latest_safety: Optional[SafetyStatus] = None
+            self.latest_mfja_cell_state: Optional[dict[str, Any]] = None
             self.poste_b_inspections: List[InspectionResult] = []
             self.trace_events: List[dict[str, Any]] = []
 
             self.create_subscription(
                 CellKpi, '/usine40/kpi', self._on_kpi, 10, callback_group=self._cb_group
+            )
+            self.create_subscription(
+                String,
+                '/mfja/supervisor/cell_state',
+                self._on_mfja_cell_state,
+                10,
+                callback_group=self._cb_group,
             )
             self.create_subscription(
                 SafetyStatus,
@@ -136,6 +149,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         def _on_kpi(self, msg: CellKpi) -> None:
             with self._lock:
                 self.latest_kpi = msg
+
+        def _on_mfja_cell_state(self, msg: String) -> None:
+            try:
+                parsed = json.loads(msg.data)
+            except json.JSONDecodeError:
+                return
+            if isinstance(parsed, dict):
+                with self._lock:
+                    self.latest_mfja_cell_state = parsed
 
         def _on_safety(self, msg: SafetyStatus) -> None:
             with self._lock:
@@ -240,11 +262,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 and bool(prop.enable_qc)
                 and bool(prop.enable_rework)
                 and len(prop.pddl_actions) > 0
+                and any('tiago_transfer_a_to_b' in a for a in prop.pddl_actions)
+                and not any('montrac_convey_a_to_b' in a for a in prop.pddl_actions)
             )
             results.append(
                 CheckResult(
                     'L8_FR',
-                    'Lot 8 FR NL -> PlanSys2 proposition valide',
+                    'Lot 8 FR NL -> PlanSys2 proposition valide (transfert A->B par TIAGo)',
                     nl_ok,
                     f'id={prop.proposal_id} lang={prop.detected_language} qty={prop.quantity} '
                     f'actions={len(prop.pddl_actions)} valid={prop.supervisor_valid}',
@@ -267,14 +291,24 @@ def main(argv: Optional[List[str]] = None) -> int:
                 node.cli_nl_approve,
                 ApprovePlanProposal.Request(proposal_id=unsafe_prop.proposal_id, approve=True),
             )
-            veto_ok = (not bool(unsafe_prop.supervisor_valid)) and (not bool(approve_attempt.accepted))
+            topo_prompt = 'Envoie la pièce en zone B par le Montrac'
+            topo_res = node.call_srv(
+                node.cli_nl_parse,
+                ParseNaturalLanguage.Request(instruction=topo_prompt, auto_confirm=False),
+            )
+            veto_ok = (
+                (not bool(unsafe_prop.supervisor_valid))
+                and (not bool(approve_attempt.accepted))
+                and (not bool(topo_res.proposal.supervisor_valid))
+            )
             results.append(
                 CheckResult(
                     'L8_VETO',
-                    'Lot 8 Rejet Fail-Closed consigne dangereuse',
+                    'Lot 8 Rejet Fail-Closed consigne dangereuse & convoyeur A->B inexistant',
                     veto_ok,
-                    f'supervisor_valid={unsafe_prop.supervisor_valid} '
-                    f'approve_accepted={approve_attempt.accepted} reason="{unsafe_prop.supervisor_reason}"',
+                    f'unsafe_valid={unsafe_prop.supervisor_valid} '
+                    f'approve_accepted={approve_attempt.accepted} '
+                    f'montrac_ab_valid={topo_res.proposal.supervisor_valid}',
                 )
             )
 
@@ -330,6 +364,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 if final_kpi is None:
                     final_kpi = node.latest_kpi
                 b_inspections = list(node.poste_b_inspections)
+                trace_copy = list(node.trace_events)
 
             saw_nok = any(
                 (not r.conforming) and r.part_detected for r in b_inspections
@@ -338,6 +373,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                 r.conforming and ('rework' in r.inspection_phase.lower() or r.inspection_phase == 'post_rework_qc')
                 for r in b_inspections
             )
+            tiago_ab_count = sum(
+                1 for ev in trace_copy if ev.get('event_type') == 'TIAGO_A_TO_B_DONE'
+            )
+            montrac_ab_count = sum(
+                1 for ev in trace_copy if ev.get('event_type') == 'MONTRAC_A_TO_B_DONE'
+            )
             batch_ok = (
                 batch_done
                 and final_kpi is not None
@@ -345,18 +386,20 @@ def main(argv: Optional[List[str]] = None) -> int:
                 and final_kpi.parts_conforming_first_pass == 1
                 and final_kpi.parts_reworked == 1
                 and final_kpi.parts_scrapped == 0
+                and tiago_ab_count >= 2
+                and montrac_ab_count == 0
             )
             results.append(
                 CheckResult(
                     'BATCH',
-                    'Lot 2 pièces (Pièce 1 OK + Pièce 2 NOK -> Reprise Stäubli -> Expédition)',
+                    'Lot 2 pièces (TIAGo A->B exclusif + Pièce 1 OK + Pièce 2 NOK -> Reprise Stäubli -> Expédition)',
                     batch_ok,
                     (
                         f'state={final_kpi.line_state if final_kpi else "?"} '
                         f'completed={final_kpi.parts_completed if final_kpi else 0}/2 '
                         f'first_pass={final_kpi.parts_conforming_first_pass if final_kpi else 0} '
                         f'reworked={final_kpi.parts_reworked if final_kpi else 0} '
-                        f'scrapped={final_kpi.parts_scrapped if final_kpi else 0} '
+                        f'tiago_a_to_b={tiago_ab_count} montrac_a_to_b={montrac_ab_count} '
                         f'zed2_nok={saw_nok} zed2_rework_ok={saw_rework_ok}'
                     ),
                 )
@@ -473,23 +516,55 @@ def main(argv: Optional[List[str]] = None) -> int:
                 ),
             )
 
+        conveyor_ab_veto = node.call_srv(
+            node.cli_authorize,
+            AuthorizeAction.Request(
+                requester='e2e_demo',
+                action_type='montrac_a_to_b',
+                target_zone='montrac_a_to_b',
+                part_id='E2E_NO_AB_CONVEYOR',
+                payload_json='{}',
+            ),
+        )
+
         estop_ok = (
             estop_latched
             and (not bool(auth_blocked.authorized))
             and (not bool(order_blocked.accepted))
             and estop_cleared
             and bool(auth_restored.authorized)
+            and (not bool(conveyor_ab_veto.authorized))
         )
         results.append(
             CheckResult(
                 'ESTOP',
-                'Arrêt d’urgence global Fail-Closed & Réarmement',
+                'Arrêt d’urgence global Fail-Closed, Réarmement & Veto Convoyeur A-B',
                 estop_ok,
                 f'latched={estop_latched} auth_veto={not auth_blocked.authorized} '
                 f'order_veto={not order_blocked.accepted} cleared={estop_cleared} '
-                f'restored={auth_restored.authorized}',
+                f'restored={auth_restored.authorized} ab_conveyor_veto={not conveyor_ab_veto.authorized}',
             )
         )
+
+        if node.count_publishers('/mfja/supervisor/cell_state') > 0:
+            t_mfja = time.monotonic() + 3.0
+            mfja_snap = None
+            while time.monotonic() < t_mfja:
+                with node._lock:
+                    mfja_snap = node.latest_mfja_cell_state
+                if mfja_snap is not None:
+                    break
+                time.sleep(0.1)
+            ihm_ok = mfja_snap is not None and 'orchestratorState' in mfja_snap
+            results.append(
+                CheckResult(
+                    'IHM_SYNC',
+                    'Synchronisation temps réel Simulation <-> Orchestrateur IHM (/mfja/supervisor/cell_state)',
+                    ihm_ok,
+                    f'received={mfja_snap is not None} '
+                    f'state={mfja_snap.get("orchestratorState") if mfja_snap else "-"}',
+                )
+            )
 
     finally:
         # ------------------------------------------------------------------

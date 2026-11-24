@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Lot 4 — ROS 2 Jazzy Montrac Intralogistics Sequencer Node.
+"""Lot 4 — ROS 2 Jazzy Montrac Intra-Bloc Sequencer Node.
 
-Orchestrates calibrated Room 315 Left and Right Montrac kinematic shuttles
-together with the inter-cell transfer bridge carriage (``usine40_transfer_carriage``)
-via the ``/usine40/montrac/convey`` action server.
+Orchestrates the physically independent Room 315 Bloc A (Left) and Bloc B (Right)
+Montrac kinematic shuttle loops via the ``/usine40/montrac/convey`` action server.
+Inter-bloc A <-> B routes are strictly rejected (TIAGo connects Bloc A and Bloc B).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-import math
 import threading
 import time
 from typing import Any
@@ -28,26 +27,19 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from ros_gz_interfaces.msg import Entity
-from ros_gz_interfaces.srv import SetEntityPose
 from usine40_interfaces.action import ConveyPart
 from usine40_interfaces.msg import SafetyStatus, StationStatus
 from usine40_interfaces.srv import AttachWorkpiece, AuthorizeAction
 
 from usine40_montrac.bridge_kinematics import (
-    DEFAULT_BRIDGE_END,
-    DEFAULT_BRIDGE_START,
     DEFAULT_SLOTS,
-    Pose3D,
     RouteStep,
     clamp_speed,
     detect_nearest_slot,
     evaluate_safety_gate,
     is_shuttle_at_slot,
     plan_montrac_route,
-    sample_bridge_trajectory,
     validate_route,
-    yaw_to_quaternion,
 )
 
 
@@ -70,7 +62,7 @@ class _ShuttleSnapshot:
 
 
 class MontracSequencerNode(Node):
-    """Action server sequencing Montrac Left/Right rails and the Inter-Cell Transfer Bridge."""
+    """Action server sequencing strictly intra-bloc Montrac Left (Bloc A) and Right (Bloc B) loops."""
 
     def __init__(self) -> None:
         super().__init__('montrac_sequencer_node')
@@ -92,21 +84,15 @@ class MontracSequencerNode(Node):
         self._estop_active: bool = False
         self._montrac_interlock_clear: bool = True
         self._safety_status_received: bool = False
-        self._bridge_pose: Pose3D = Pose3D(
-            x=self._bridge_start[0],
-            y=self._bridge_start[1],
-            z=self._bridge_start[2],
-            yaw=self._bridge_yaw,
-        )
 
         # Station status state
         self._station_state: str = 'IDLE'
         self._current_action: str = ''
         self._current_part_id: str = ''
         self._current_progress: float = 0.0
-        self._status_detail: str = 'Montrac sequencer ready'
+        self._status_detail: str = 'Montrac intra-bloc sequencer ready'
 
-        # Rail publishers (Left & Right)
+        # Rail publishers (Left / Bloc A & Right / Bloc B)
         self._shuttle_cmd_pubs = {
             'left': self.create_publisher(
                 ShuttleCommand,
@@ -150,13 +136,7 @@ class MontracSequencerNode(Node):
             ),
         }
 
-        # Usine 4.0 status & telemetry publishers
-        self._bridge_pose_pub = self.create_publisher(
-            PoseStamped,
-            '/usine40/montrac/bridge_pose',
-            10,
-            callback_group=self._cb_group,
-        )
+        # Usine 4.0 status publishers
         self._montrac_status_pub = self.create_publisher(
             StationStatus,
             '/usine40/montrac/status',
@@ -218,12 +198,6 @@ class MontracSequencerNode(Node):
             '/usine40/workpieces/manage',
             callback_group=self._cb_group,
         )
-        self._set_pose_service_name = f'/world/{self._world_name}/set_pose'
-        self._set_pose_client = self.create_client(
-            SetEntityPose,
-            self._set_pose_service_name,
-            callback_group=self._cb_group,
-        )
 
         # Action server
         self._action_server = ActionServer(
@@ -236,7 +210,7 @@ class MontracSequencerNode(Node):
             callback_group=self._cb_group,
         )
 
-        # Periodic status & bridge pose heartbeat timer
+        # Periodic status heartbeat timer
         status_period = 1.0 / max(0.5, self._status_publish_rate_hz)
         self._status_timer = self.create_timer(
             status_period,
@@ -247,7 +221,7 @@ class MontracSequencerNode(Node):
         self.get_logger().info(
             f'MontracSequencerNode ready (world={self._world_name}, '
             f'left={self._left_shuttle_name}, right={self._right_shuttle_name}, '
-            f'bridge={self._transfer_carriage_entity})'
+            f'mode=intra_bloc_only)'
         )
 
     # ------------------------------------------------------------------
@@ -260,17 +234,8 @@ class MontracSequencerNode(Node):
         self.declare_parameter('right_rail_namespace', '/room_315/rails/right')
         self.declare_parameter('left_shuttle_name', 'room315_left_shuttle_1')
         self.declare_parameter('right_shuttle_name', 'room315_right_shuttle_1')
-        self.declare_parameter('transfer_carriage_entity', 'usine40_transfer_carriage')
         self.declare_parameter('left_shuttle_holder', 'left_shuttle_1')
-        self.declare_parameter('transfer_carriage_holder', 'transfer_carriage')
         self.declare_parameter('right_shuttle_holder', 'right_shuttle_1')
-
-        self.declare_parameter('bridge_start_xyz', list(DEFAULT_BRIDGE_START))
-        self.declare_parameter('bridge_end_xyz', list(DEFAULT_BRIDGE_END))
-        self.declare_parameter('bridge_yaw', math.pi)
-        self.declare_parameter('bridge_speed_mps', 0.60)
-        self.declare_parameter('bridge_accel_mps2', 0.80)
-        self.declare_parameter('bridge_rate_hz', 20.0)
 
         self.declare_parameter('default_shuttle_speed_mps', 0.45)
         self.declare_parameter('min_shuttle_speed_mps', 0.10)
@@ -299,23 +264,8 @@ class MontracSequencerNode(Node):
             'left': self._left_shuttle_name,
             'right': self._right_shuttle_name,
         }
-        self._transfer_carriage_entity = str(
-            self.get_parameter('transfer_carriage_entity').value
-        ).strip()
         self._left_holder = str(self.get_parameter('left_shuttle_holder').value).strip()
-        self._bridge_holder = str(
-            self.get_parameter('transfer_carriage_holder').value
-        ).strip()
         self._right_holder = str(self.get_parameter('right_shuttle_holder').value).strip()
-
-        start_raw = self.get_parameter('bridge_start_xyz').value
-        end_raw = self.get_parameter('bridge_end_xyz').value
-        self._bridge_start = (float(start_raw[0]), float(start_raw[1]), float(start_raw[2]))
-        self._bridge_end = (float(end_raw[0]), float(end_raw[1]), float(end_raw[2]))
-        self._bridge_yaw = float(self.get_parameter('bridge_yaw').value)
-        self._bridge_speed_mps = float(self.get_parameter('bridge_speed_mps').value)
-        self._bridge_accel_mps2 = float(self.get_parameter('bridge_accel_mps2').value)
-        self._bridge_rate_hz = float(self.get_parameter('bridge_rate_hz').value)
 
         self._default_shuttle_speed_mps = float(
             self.get_parameter('default_shuttle_speed_mps').value
@@ -446,30 +396,11 @@ class MontracSequencerNode(Node):
         self._montrac_status_pub.publish(msg)
         self._global_status_pub.publish(msg)
 
-    def _publish_bridge_pose(self, pose: Pose3D) -> None:
-        with self._state_lock:
-            self._bridge_pose = pose
-        msg = PoseStamped()
-        msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frame_id = self._world_frame_id
-        msg.pose.position.x = pose.x
-        msg.pose.position.y = pose.y
-        msg.pose.position.z = pose.z
-        qx, qy, qz, qw = yaw_to_quaternion(pose.yaw)
-        msg.pose.orientation.x = qx
-        msg.pose.orientation.y = qy
-        msg.pose.orientation.z = qz
-        msg.pose.orientation.w = qw
-        self._bridge_pose_pub.publish(msg)
-
     def _publish_periodic_telemetry(self) -> None:
         self._publish_station_status()
-        with self._state_lock:
-            pose = self._bridge_pose
-        self._publish_bridge_pose(pose)
 
     # ------------------------------------------------------------------
-    # Low-level rail & Gazebo helpers
+    # Low-level rail helpers
     # ------------------------------------------------------------------
     def _halt_rail(self, rail: str, shuttle_name: str = 'ALL') -> None:
         cmd = ShuttleCommand()
@@ -571,7 +502,12 @@ class MontracSequencerNode(Node):
             self.get_logger().error(f'Service {service_label} call failed: {exc}')
             return None
 
-    def _authorize_route(self, route: str, part_id: str) -> tuple[bool, str]:
+    def _authorize_route(
+        self,
+        route: str,
+        part_id: str,
+        required_rails: tuple[str, ...],
+    ) -> tuple[bool, str]:
         with self._state_lock:
             estop = self._estop_active
             interlock_clear = self._montrac_interlock_clear
@@ -584,35 +520,43 @@ class MontracSequencerNode(Node):
             )
             return decision.allowed, decision.reason
 
-        req = AuthorizeAction.Request()
-        req.requester = 'montrac'
-        req.action_type = f'CONVEY_{route}'
-        req.target_zone = 'montrac'
-        req.part_id = str(part_id or '')
-        req.payload_json = json.dumps({'route': route, 'part_id': part_id})
-
-        resp = self._call_service_sync(
-            self._authorize_client,
-            req,
-            self._service_timeout_sec,
-            '/usine40/safety/authorize',
-        )
-        if resp is None:
-            decision = evaluate_safety_gate(
-                estop_active=estop,
-                montrac_interlock_clear=interlock_clear,
-                authorize_granted=False,
-                authorize_reason='Safety authorize service unavailable (fail-closed)',
+        rails_to_check = required_rails or ('left',)
+        for rail in rails_to_check:
+            target_zone = 'montrac_left' if rail == 'left' else 'montrac_right'
+            req = AuthorizeAction.Request()
+            req.requester = 'montrac'
+            req.action_type = f'CONVEY_{route}'
+            req.target_zone = target_zone
+            req.part_id = str(part_id or '')
+            req.payload_json = json.dumps(
+                {'route': route, 'rail': rail, 'part_id': part_id}
             )
-            return decision.allowed, decision.reason
 
-        decision = evaluate_safety_gate(
-            estop_active=self._is_estop_active(),
-            montrac_interlock_clear=bool(resp.authorized),
-            authorize_granted=bool(resp.authorized),
-            authorize_reason=str(resp.reason),
-        )
-        return decision.allowed, decision.reason
+            resp = self._call_service_sync(
+                self._authorize_client,
+                req,
+                self._service_timeout_sec,
+                '/usine40/safety/authorize',
+            )
+            if resp is None:
+                decision = evaluate_safety_gate(
+                    estop_active=estop,
+                    montrac_interlock_clear=interlock_clear,
+                    authorize_granted=False,
+                    authorize_reason='Safety authorize service unavailable (fail-closed)',
+                )
+                return decision.allowed, decision.reason
+
+            decision = evaluate_safety_gate(
+                estop_active=self._is_estop_active(),
+                montrac_interlock_clear=bool(resp.authorized),
+                authorize_granted=bool(resp.authorized),
+                authorize_reason=str(resp.reason),
+            )
+            if not decision.allowed:
+                return decision.allowed, decision.reason
+
+        return True, 'Authorized'
 
     def _attach_workpiece(
         self,
@@ -650,38 +594,13 @@ class MontracSequencerNode(Node):
             return False
         return True
 
-    def _set_bridge_entity_pose(self, pose: Pose3D, *, wait: bool = False) -> None:
-        self._publish_bridge_pose(pose)
-        if not self._set_pose_client.service_is_ready():
-            return
-        req = SetEntityPose.Request()
-        req.entity.name = self._transfer_carriage_entity
-        req.entity.type = Entity.MODEL
-        req.pose.position.x = pose.x
-        req.pose.position.y = pose.y
-        req.pose.position.z = pose.z
-        qx, qy, qz, qw = yaw_to_quaternion(pose.yaw)
-        req.pose.orientation.x = qx
-        req.pose.orientation.y = qy
-        req.pose.orientation.z = qz
-        req.pose.orientation.w = qw
-
-        if wait:
-            self._call_service_sync(
-                self._set_pose_client,
-                req,
-                min(self._service_timeout_sec, 1.5),
-                self._set_pose_service_name,
-            )
-        else:
-            self._set_pose_client.call_async(req)
-
     # ------------------------------------------------------------------
     # Action Server callbacks
     # ------------------------------------------------------------------
     def _on_goal_request(self, goal_request: ConveyPart.Goal) -> GoalResponse:
+        part_id = str(goal_request.part_id or '').strip()
         try:
-            validate_route(goal_request.route)
+            plan_montrac_route(goal_request.route, part_id=part_id)
         except ValueError as exc:
             self.get_logger().warning(f'Rejecting ConveyPart goal: {exc}')
             return GoalResponse.REJECT
@@ -723,8 +642,17 @@ class MontracSequencerNode(Node):
                 max_mps=self._max_shuttle_speed_mps,
             )
 
+            plan = plan_montrac_route(
+                route,
+                left_current_slot=self._current_slot_for_rail('left'),
+                right_current_slot=self._current_slot_for_rail('right'),
+                part_id=part_id,
+                left_shuttle_holder=self._left_holder,
+                right_shuttle_holder=self._right_holder,
+            )
+
             # Fail-closed safety authorization check before moving anything.
-            authorized, reason = self._authorize_route(route, part_id)
+            authorized, reason = self._authorize_route(route, part_id, plan.required_rails)
             if not authorized:
                 self.get_logger().warning(f'ConveyPart({route}) denied: {reason}')
                 self._set_station_status(
@@ -737,22 +665,12 @@ class MontracSequencerNode(Node):
                 goal_handle.abort()
                 return self._make_result(False, reason, t_start)
 
-            plan = plan_montrac_route(
-                route,
-                left_current_slot=self._current_slot_for_rail('left'),
-                right_current_slot=self._current_slot_for_rail('right'),
-                part_id=part_id,
-                left_shuttle_holder=self._left_holder,
-                transfer_carriage_holder=self._bridge_holder,
-                right_shuttle_holder=self._right_holder,
-            )
-
             self._set_station_status(
                 'BUSY',
                 action=route,
                 part_id=part_id,
                 progress=0.0,
-                detail=f'Starting Montrac route {route} ({len(plan.steps)} steps)',
+                detail=f'Starting intra-bloc Montrac route {route} ({len(plan.steps)} steps)',
             )
 
             # Prepare required rails (EXTERIOR switches & open stoppers).
@@ -787,12 +705,12 @@ class MontracSequencerNode(Node):
                 action='',
                 part_id='',
                 progress=1.0,
-                detail=f'Completed Montrac route {route}',
+                detail=f'Completed intra-bloc Montrac route {route}',
             )
             goal_handle.succeed()
             return self._make_result(
                 True,
-                f'Completed Montrac route {route} for part {part_id or "none"}.',
+                f'Completed intra-bloc Montrac route {route} for part {part_id or "none"}.',
                 t_start,
             )
 
@@ -822,15 +740,6 @@ class MontracSequencerNode(Node):
         step_span: float,
         goal_handle: Any,
     ) -> tuple[bool, str]:
-        if step.step_type == 'bridge_transfer':
-            return self._execute_bridge_step(
-                step=step,
-                part_id=part_id,
-                base_progress=base_progress,
-                step_span=step_span,
-                goal_handle=goal_handle,
-            )
-
         if step.step_type == 'shuttle_move':
             return self._execute_shuttle_step(
                 step=step,
@@ -926,7 +835,6 @@ class MontracSequencerNode(Node):
                 ):
                     break
 
-                # Smooth approximate progress feedback during travel.
                 est_frac = min(0.95, elapsed / max(2.0, self._shuttle_move_timeout_sec * 0.25))
                 if saw_motion:
                     self._publish_feedback(
@@ -944,71 +852,6 @@ class MontracSequencerNode(Node):
         self._publish_feedback(
             goal_handle, rail, step.segment_label, base_progress + step_span
         )
-        return (True, 'OK')
-
-    def _execute_bridge_step(
-        self,
-        *,
-        step: RouteStep,
-        part_id: str,
-        base_progress: float,
-        step_span: float,
-        goal_handle: Any,
-    ) -> tuple[bool, str]:
-        if step.bridge_reverse:
-            with self._state_lock:
-                cur = self._bridge_pose
-            start_xyz = (cur.x, cur.y, cur.z)
-            end_xyz = self._bridge_start
-        else:
-            # Ensure carriage starts cleanly at bridge_start before loading workpiece.
-            start_pose = Pose3D(
-                x=self._bridge_start[0],
-                y=self._bridge_start[1],
-                z=self._bridge_start[2],
-                yaw=self._bridge_yaw,
-            )
-            self._set_bridge_entity_pose(start_pose, wait=True)
-            start_xyz = self._bridge_start
-            end_xyz = self._bridge_end
-
-        if step.attach_holder and part_id:
-            self._attach_workpiece(part_id, step.attach_holder, step.attach_stage)
-
-        samples = sample_bridge_trajectory(
-            start=start_xyz,
-            end=end_xyz,
-            speed_mps=self._bridge_speed_mps,
-            accel_mps2=self._bridge_accel_mps2,
-            rate_hz=self._bridge_rate_hz,
-            yaw=self._bridge_yaw,
-        )
-
-        self._set_station_status(
-            'BUSY',
-            progress=base_progress,
-            detail=f'Inter-cell transfer bridge ({step.segment_label})',
-        )
-
-        t0 = time.monotonic()
-        for idx, sample in enumerate(samples):
-            while True:
-                if self._is_estop_active():
-                    self._halt_all_rails()
-                    return (False, 'Aborted due to global E-Stop during bridge transfer.')
-                if goal_handle.is_cancel_requested:
-                    self._halt_all_rails()
-                    return (False, 'CANCELED')
-                remaining = sample.time_sec - (time.monotonic() - t0)
-                if remaining <= 0.0:
-                    break
-                time.sleep(min(remaining, 0.02))
-
-            is_last = idx == len(samples) - 1
-            self._set_bridge_entity_pose(sample.pose, wait=is_last)
-            progress = base_progress + step_span * sample.progress
-            self._publish_feedback(goal_handle, 'bridge', step.segment_label, progress)
-
         return (True, 'OK')
 
     def _sleep_monitored(self, duration_sec: float, goal_handle: Any) -> tuple[bool, str]:

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Reproducible colcon build script for UPSSITECH SRI Usine 4.0 Collaborative workspace
-# Builds upstream mfja_3rd_floor_gz packages + all usine40_* packages with --symlink-install.
+# Builds upstream mfja_3rd_floor_gz packages (when present), all usine40_* packages,
+# and the merged mfja_orchestrator package (ros2_ws/src/mfja_orchestrator) with --symlink-install.
 
 set -euo pipefail
 
@@ -14,8 +15,11 @@ if [[ ! -f "${ROS_SETUP}" ]]; then
   exit 1
 fi
 
+# ROS 2 setup scripts read unset trace variables (e.g. AMENT_TRACE_SETUP_FILES)
+set +u
 # shellcheck disable=SC1090
 source "${ROS_SETUP}"
+set -u
 
 cd "${WS_DIR}"
 
@@ -27,28 +31,43 @@ echo "======================================================================"
 
 export PATH="/usr/bin:${PATH}"
 
+BASE_PATHS=("${WS_DIR}/src")
+if [[ -d "${WS_DIR}/ros2_ws/src" ]]; then
+  BASE_PATHS+=("${WS_DIR}/ros2_ws/src")
+fi
+
 if [[ $# -gt 0 ]]; then
   echo "[INFO] Running custom colcon build arguments: $*"
-  colcon build --symlink-install --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3 "$@"
+  colcon build --base-paths "${BASE_PATHS[@]}" --symlink-install --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3 "$@"
 else
+  INTERFACE_TARGETS=("usine40_interfaces")
+  TOP_TARGETS=("usine40_bringup")
+  if [[ -d "${WS_DIR}/src/mfja_3rd_floor_gz" ]]; then
+    INTERFACE_TARGETS=("mfja_rail_interfaces" "${INTERFACE_TARGETS[@]}")
+    TOP_TARGETS=("mfja_3rd_floor_bringup" "${TOP_TARGETS[@]}")
+  fi
+  if [[ -d "${WS_DIR}/ros2_ws/src/mfja_orchestrator" ]]; then
+    TOP_TARGETS+=("mfja_orchestrator")
+  fi
+
   # Build interface packages first to ensure clean message/action codegen,
-  # then build the remaining upstream + usine40_* packages.
+  # then build the remaining upstream + usine40_* + mfja_orchestrator packages.
   colcon build \
+    --base-paths "${BASE_PATHS[@]}" \
     --symlink-install \
     --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3 \
-    --packages-up-to \
-      mfja_rail_interfaces \
-      usine40_interfaces
+    --packages-up-to "${INTERFACE_TARGETS[@]}"
 
+  set +u
   # shellcheck disable=SC1091
   source "${WS_DIR}/install/setup.bash"
+  set -u
 
   colcon build \
+    --base-paths "${BASE_PATHS[@]}" \
     --symlink-install \
     --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3 \
-    --packages-up-to \
-      mfja_3rd_floor_bringup \
-      usine40_bringup
+    --packages-up-to "${TOP_TARGETS[@]}"
 fi
 
 echo ""

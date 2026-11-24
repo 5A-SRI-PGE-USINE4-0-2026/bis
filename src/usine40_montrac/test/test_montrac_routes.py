@@ -1,4 +1,4 @@
-"""Unit tests for usine40_montrac route planning, bridge kinematics, and safety veto."""
+"""Unit tests for usine40_montrac intra-bloc route planning, inter-bloc rejection, and safety veto."""
 
 import ast
 from pathlib import Path
@@ -13,89 +13,45 @@ except ImportError:  # pragma: no cover - fallback for isolated pytest venvs
     yaml = None
 
 from usine40_montrac.bridge_kinematics import (
-    DEFAULT_BRIDGE_END,
-    DEFAULT_BRIDGE_START,
     DEFAULT_SLOTS,
     VALID_ROUTES,
     clamp_speed,
     detect_nearest_slot,
     evaluate_safety_gate,
     format_slot_name,
-    interpolate_bridge_pose,
+    is_interbloc_route,
     is_shuttle_at_slot,
     normalize_slot_id,
     plan_montrac_route,
-    sample_bridge_trajectory,
     trapezoidal_profile,
     validate_route,
     yaw_to_quaternion,
 )
 
 
-class TestBridgeKinematics:
+class TestShuttleProfileHelpers:
     def test_trapezoidal_profile_full_cruise(self) -> None:
-        dist = 1.87  # Distance between -11.85 and -13.72
-        s0, v0, dur = trapezoidal_profile(dist, max_vel=0.60, accel=0.80, t=0.0)
+        dist = 1.60
+        s0, v0, dur = trapezoidal_profile(dist, max_vel=0.45, accel=0.80, t=0.0)
         assert s0 == pytest.approx(0.0)
         assert v0 == pytest.approx(0.0)
-        assert dur > dist / 0.60
+        assert dur > dist / 0.45
 
-        s_mid, v_mid, _ = trapezoidal_profile(dist, max_vel=0.60, accel=0.80, t=dur / 2.0)
+        s_mid, v_mid, _ = trapezoidal_profile(dist, max_vel=0.45, accel=0.80, t=dur / 2.0)
         assert s_mid == pytest.approx(dist / 2.0, abs=1e-6)
-        assert v_mid == pytest.approx(0.60, abs=1e-6)
+        assert v_mid == pytest.approx(0.45, abs=1e-6)
 
-        s_end, v_end, _ = trapezoidal_profile(dist, max_vel=0.60, accel=0.80, t=dur)
+        s_end, v_end, _ = trapezoidal_profile(dist, max_vel=0.45, accel=0.80, t=dur)
         assert s_end == pytest.approx(dist, abs=1e-9)
         assert v_end == pytest.approx(0.0, abs=1e-9)
 
     def test_trapezoidal_profile_triangular_short_move(self) -> None:
-        dist = 0.20  # Too short to hit v_max=0.60 with accel=0.80 (needs 0.45 m)
+        dist = 0.20
         _, _, dur = trapezoidal_profile(dist, max_vel=0.60, accel=0.80, t=0.0)
         s_mid, v_mid, _ = trapezoidal_profile(dist, max_vel=0.60, accel=0.80, t=dur / 2.0)
         assert s_mid == pytest.approx(dist / 2.0, abs=1e-6)
         assert v_mid < 0.60
         assert v_mid == pytest.approx(math.sqrt(dist * 0.80), abs=1e-6)
-
-    def test_interpolate_bridge_pose_endpoints_and_midpoint(self) -> None:
-        p0 = interpolate_bridge_pose(DEFAULT_BRIDGE_START, DEFAULT_BRIDGE_END, 0.0)
-        p_mid = interpolate_bridge_pose(DEFAULT_BRIDGE_START, DEFAULT_BRIDGE_END, 0.5)
-        p1 = interpolate_bridge_pose(DEFAULT_BRIDGE_START, DEFAULT_BRIDGE_END, 1.0)
-
-        assert (p0.x, p0.y, p0.z) == pytest.approx(DEFAULT_BRIDGE_START)
-        assert (p1.x, p1.y, p1.z) == pytest.approx(DEFAULT_BRIDGE_END)
-        assert p_mid.x == pytest.approx((-11.85 + -13.72) / 2.0)
-        assert p_mid.y == pytest.approx(-4.515)
-        assert p_mid.z == pytest.approx(0.8393)
-        assert p_mid.yaw == pytest.approx(math.pi)
-
-    def test_sample_bridge_trajectory_smooth_monotonic(self) -> None:
-        samples = sample_bridge_trajectory(
-            DEFAULT_BRIDGE_START,
-            DEFAULT_BRIDGE_END,
-            speed_mps=0.60,
-            accel_mps2=0.80,
-            rate_hz=20.0,
-        )
-        assert len(samples) >= 20
-        assert samples[0].progress == pytest.approx(0.0)
-        assert samples[-1].progress == pytest.approx(1.0)
-        assert samples[0].velocity_mps == pytest.approx(0.0)
-        assert samples[-1].velocity_mps == pytest.approx(0.0)
-        assert samples[0].pose.x == pytest.approx(-11.85)
-        assert samples[-1].pose.x == pytest.approx(-13.72)
-
-        for prev, curr in zip(samples, samples[1:]):
-            assert curr.time_sec > prev.time_sec
-            assert curr.progress >= prev.progress
-            assert curr.pose.x <= prev.pose.x + 1e-9
-            assert curr.pose.y == pytest.approx(-4.515)
-            assert curr.pose.z == pytest.approx(0.8393)
-            assert curr.velocity_mps <= 0.60 + 1e-9
-
-    def test_sample_bridge_trajectory_zero_distance(self) -> None:
-        samples = sample_bridge_trajectory(DEFAULT_BRIDGE_START, DEFAULT_BRIDGE_START)
-        assert len(samples) == 1
-        assert samples[0].progress == pytest.approx(1.0)
 
     def test_yaw_to_quaternion_unit_norm(self) -> None:
         for yaw in (-math.pi, -math.pi / 2.0, 0.0, math.pi / 2.0, math.pi):
@@ -103,65 +59,60 @@ class TestBridgeKinematics:
             assert math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw) == pytest.approx(1.0)
 
 
-class TestRoutePlanning:
-    def test_validate_route_accepts_all_contract_routes(self) -> None:
+class TestIntraBlocRoutingAndInterBlocRejection:
+    def test_validate_route_accepts_all_intrabloc_routes(self) -> None:
         for route in VALID_ROUTES:
             assert validate_route(route.lower()) == route
             assert validate_route(f'  {route}  ') == route
+
+    @pytest.mark.parametrize(
+        'forbidden_route',
+        [
+            'POSTE_A_TO_POSTE_B',
+            'poste_a_to_poste_b',
+            'POSTE_B_TO_POSTE_A',
+            'BLOC_A_TO_BLOC_B',
+            'BLOC_B_TO_BLOC_A',
+            'ZONE_A_TO_ZONE_B',
+            'ZONE_B_TO_ZONE_A',
+            'LEFT_TO_RIGHT',
+            'INTER_CELL_BRIDGE',
+        ],
+    )
+    def test_interbloc_a_b_routes_strictly_rejected(self, forbidden_route: str) -> None:
+        assert is_interbloc_route(forbidden_route)
+        with pytest.raises(ValueError, match='physically separated|TIAGo'):
+            validate_route(forbidden_route)
+        with pytest.raises(ValueError, match='physically separated|TIAGo'):
+            plan_montrac_route(forbidden_route, part_id='PART-001')
 
     def test_validate_route_rejects_unknown(self) -> None:
         with pytest.raises(ValueError, match='Unsupported Montrac route'):
             validate_route('INVALID_ROUTE')
 
-    def test_poste_a_to_poste_b_stages_right_shuttle_and_hands_off_part(self) -> None:
-        plan = plan_montrac_route(
-            'POSTE_A_TO_POSTE_B',
-            left_current_slot='slot_1',
-            right_current_slot='slot_1',
-            part_id='PART-001',
-        )
-        assert plan.required_rails == ('left', 'right')
-        assert len(plan.steps) == 4
+    def test_no_valid_route_uses_bridge_or_crosses_blocs_with_part(self) -> None:
+        assert 'POSTE_A_TO_POSTE_B' not in VALID_ROUTES
+        for route in VALID_ROUTES:
+            if route.startswith('RETURN_HOME'):
+                with pytest.raises(ValueError, match='cannot carry workpiece'):
+                    plan_montrac_route(route, part_id='PART-001')
+                plan = plan_montrac_route(route, left_current_slot='slot_2', right_current_slot='slot_3')
+            else:
+                plan = plan_montrac_route(route, part_id='PART-001')
+                assert len(plan.required_rails) == 1
+                assert plan.required_rails[0] in ('left', 'right')
 
-        # Step 1: Left rail slot_1 -> slot_2 carrying part on left_shuttle_1
-        assert plan.steps[0].step_type == 'shuttle_move'
-        assert plan.steps[0].rail == 'left'
-        assert plan.steps[0].target_slot == 'slot_2'
-        assert plan.steps[0].attach_holder == 'left_shuttle_1'
+            for step in plan.steps:
+                assert step.step_type == 'shuttle_move'
+                assert step.rail in ('left', 'right')
+                assert 'bridge' not in step.segment_label.lower()
+                assert 'transfer_carriage' not in step.attach_holder
 
-        # Step 2: Right shuttle staged from slot_1 -> slot_4 (visible motion!)
-        assert plan.steps[1].step_type == 'shuttle_move'
-        assert plan.steps[1].rail == 'right'
-        assert plan.steps[1].target_slot == 'slot_4'
-        assert plan.steps[1].attach_holder == ''
-
-        # Step 3: Transfer bridge glide with workpiece on transfer_carriage
-        assert plan.steps[2].step_type == 'bridge_transfer'
-        assert plan.steps[2].rail == 'bridge'
-        assert plan.steps[2].bridge_reverse is False
-        assert plan.steps[2].attach_holder == 'transfer_carriage'
-
-        # Step 4: Right shuttle slot_4 -> slot_1 carrying part on right_shuttle_1
-        assert plan.steps[3].step_type == 'shuttle_move'
-        assert plan.steps[3].rail == 'right'
-        assert plan.steps[3].target_slot == 'slot_1'
-        assert plan.steps[3].attach_holder == 'right_shuttle_1'
-        assert plan.steps[3].complete_stage == 'AT_POSTE_B_SLOT'
-
-    def test_poste_a_to_poste_b_skips_staging_when_right_already_at_slot_4(self) -> None:
-        plan = plan_montrac_route(
-            'POSTE_A_TO_POSTE_B',
-            left_current_slot='slot_1',
-            right_current_slot='slot_4',
-            part_id='PART-002',
-        )
-        assert len(plan.steps) == 3
-        assert [s.rail for s in plan.steps] == ['left', 'bridge', 'right']
-
-    def test_poste_b_to_staubli_and_return(self) -> None:
+    def test_intra_bloc_b_staubli_rework_and_local_routes(self) -> None:
         to_rework = plan_montrac_route('POSTE_B_TO_STAUBLI', part_id='PART-NOK')
         assert to_rework.required_rails == ('right',)
         assert len(to_rework.steps) == 1
+        assert to_rework.steps[0].rail == 'right'
         assert to_rework.steps[0].target_slot == 'slot_3'
         assert to_rework.steps[0].attach_holder == 'right_shuttle_1'
         assert to_rework.steps[0].complete_stage == 'AT_STAUBLI_SLOT'
@@ -169,10 +120,31 @@ class TestRoutePlanning:
         from_rework = plan_montrac_route('STAUBLI_TO_POSTE_B', part_id='PART-NOK')
         assert from_rework.required_rails == ('right',)
         assert len(from_rework.steps) == 1
+        assert from_rework.steps[0].rail == 'right'
         assert from_rework.steps[0].target_slot == 'slot_1'
         assert from_rework.steps[0].complete_stage == 'AT_POSTE_B_SLOT'
 
-    def test_return_home_moves_only_off_home_shuttles(self) -> None:
+        b_local = plan_montrac_route('ZONE_B_BLUE_TO_GREEN', part_id='PART-B')
+        assert b_local.required_rails == ('right',)
+        assert b_local.steps[0].target_slot == 'slot_2'
+
+    def test_intra_bloc_a_local_routes(self) -> None:
+        to_kuka = plan_montrac_route('POSTE_A_TO_KUKA', part_id='PART-A')
+        assert to_kuka.required_rails == ('left',)
+        assert len(to_kuka.steps) == 1
+        assert to_kuka.steps[0].rail == 'left'
+        assert to_kuka.steps[0].target_slot == 'slot_3'
+        assert to_kuka.steps[0].attach_holder == 'left_shuttle_1'
+
+        a_j1 = plan_montrac_route('ZONE_A_BLUE_TO_GREEN', part_id='PART-J1')
+        assert a_j1.required_rails == ('left',)
+        assert a_j1.steps[0].target_slot == 'slot_2'
+
+        a_j1_back = plan_montrac_route('ZONE_A_GREEN_TO_BLUE', part_id='PART-J1')
+        assert a_j1_back.required_rails == ('left',)
+        assert a_j1_back.steps[0].target_slot == 'slot_1'
+
+    def test_return_home_moves_only_off_home_shuttles_without_bridge(self) -> None:
         plan_both = plan_montrac_route(
             'RETURN_HOME',
             left_current_slot='slot_2',
@@ -181,17 +153,15 @@ class TestRoutePlanning:
         assert [(s.rail, s.target_slot) for s in plan_both.steps] == [
             ('left', 'slot_1'),
             ('right', 'slot_1'),
-            ('bridge', ''),
         ]
-        assert plan_both.steps[-1].bridge_reverse is True
 
         plan_already_home = plan_montrac_route(
             'RETURN_HOME',
             left_current_slot='slot_1',
             right_current_slot='slot_1',
         )
-        assert len(plan_already_home.steps) == 1
-        assert plan_already_home.steps[0].step_type == 'bridge_transfer'
+        assert len(plan_already_home.steps) == 0
+        assert plan_already_home.required_rails == ()
 
 
 class TestSlotsAndSafety:
@@ -200,7 +170,6 @@ class TestSlotsAndSafety:
         assert normalize_slot_id('3') == '3'
         assert format_slot_name('2') == 'slot_2'
 
-        # Matches real room_315_kinematic_shuttle_node returning reached_target_slot='3'
         assert is_shuttle_at_slot(
             state_x=-15.24,
             state_y=-5.54,
@@ -209,7 +178,6 @@ class TestSlotsAndSafety:
             target_slot='slot_3',
             slot_xyz=DEFAULT_SLOTS['right']['slot_3'],
         )
-        # Moving shuttle must NOT count as arrived when require_stopped=True
         assert not is_shuttle_at_slot(
             state_x=-15.24,
             state_y=-5.54,
@@ -218,7 +186,6 @@ class TestSlotsAndSafety:
             target_slot='slot_3',
             slot_xyz=DEFAULT_SLOTS['right']['slot_3'],
         )
-        # Spatial proximity fallback when stopped cleanly at target slot
         assert is_shuttle_at_slot(
             state_x=-14.95,
             state_y=-3.86,
@@ -273,7 +240,7 @@ class TestSlotsAndSafety:
         )
         assert ok.allowed
 
-    def test_montrac_routes_yaml_matches_contract(self) -> None:
+    def test_montrac_routes_yaml_has_no_interbloc_bridge(self) -> None:
         yaml_path = (
             Path(__file__).resolve().parents[1] / 'config' / 'montrac_routes.yaml'
         )
@@ -286,11 +253,19 @@ class TestSlotsAndSafety:
         assert params['world_name'] == 'usine40_room315'
         assert params['left_shuttle_name'] == 'room315_left_shuttle_1'
         assert params['right_shuttle_name'] == 'room315_right_shuttle_1'
-        assert params['transfer_carriage_entity'] == 'usine40_transfer_carriage'
-        assert params['bridge_start_xyz'] == pytest.approx([-11.85, -4.515, 0.8393])
-        assert params['bridge_end_xyz'] == pytest.approx([-13.72, -4.515, 0.8393])
         assert params['default_shuttle_speed_mps'] == pytest.approx(0.45)
-        assert params['bridge_speed_mps'] == pytest.approx(0.60)
+
+        forbidden_keys = {
+            'transfer_carriage_entity',
+            'transfer_carriage_holder',
+            'bridge_start_xyz',
+            'bridge_end_xyz',
+            'bridge_yaw',
+            'bridge_speed_mps',
+            'bridge_accel_mps2',
+            'bridge_rate_hz',
+        }
+        assert forbidden_keys.isdisjoint(params.keys())
 
 
 def _parse_simple_yaml_scalars(text: str) -> dict[str, object]:

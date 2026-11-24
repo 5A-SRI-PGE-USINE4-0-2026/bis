@@ -97,15 +97,18 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
     const p = snapshot.tiago.corridorProgress;
     if (p <= 0.25) {
       const t = p / 0.25;
-      return { x: 470 - t * 38, y: 120 + t * 185 };
+      return { x: 470 - t * 92, y: 88 + t * 238 };
     }
     if (p <= 0.75) {
       const t = (p - 0.25) / 0.5;
-      return { x: 432 + t * 76, y: 305 };
+      return { x: 378 + t * 184, y: 326 };
     }
     const t = (p - 0.75) / 0.25;
-    return { x: 508 - t * 38, y: 305 - t * 185 };
+    return { x: 562 - t * 92, y: 326 - t * 238 };
   })();
+
+  const humanInZone = Boolean(snapshot.liveSim?.humanInCollabZone);
+  const speedScale = snapshot.liveSim?.tiagoSpeedScale ?? 1.0;
 
   const renderMontracLoop = (
     cx: number,
@@ -123,7 +126,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
       <g
         role="button"
         tabIndex={0}
-        aria-label={`Montrac Zone ${zone}`}
+        aria-label={`Montrac Bloc ${zone}`}
         onClick={() => onSelectEquipment(id)}
         onKeyDown={(e) => handleKeySelect(e, id, onSelectEquipment)}
         style={{ cursor: 'pointer' }}
@@ -140,7 +143,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           strokeDasharray={isSelected ? '5 3' : undefined}
         />
 
-        {/* Structure rail Montrac */}
+        {/* Boucle locale fermée Montrac (strictement intra-bloc) */}
         <rect
           x={cx - 120}
           y={railCy - 44}
@@ -182,7 +185,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         <circle cx={cx - 102} cy={railCy} r={5.5} fill="#526477" />
         <circle cx={cx + 102} cy={railCy} r={5.5} fill="#526477" />
 
-        {/* 4 stations colorées */}
+        {/* 4 stations colorées locales */}
         <rect x={cx - 56} y={railCy - 55} width={22} height={10} rx={2} fill="#C94444" />
         <rect x={cx + 34} y={railCy - 55} width={22} height={10} rx={2} fill="#D9A326" />
         <rect x={cx - 56} y={railCy + 44} width={22} height={10} rx={2} fill="#3578CC" />
@@ -194,7 +197,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           Vert
         </text>
 
-        {/* Navette Montrac */}
+        {/* Navette Montrac locale */}
         <g transform={`translate(${shuttle.x}, ${shuttle.y})`}>
           <rect
             x={-16}
@@ -228,11 +231,11 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           x={cx}
           y={railCy + 4}
           textAnchor="middle"
-          fontSize={11}
+          fontSize={10.5}
           fontWeight={600}
           fill={watchdogOk ? '#99A9BA' : stroke}
         >
-          {watchdogOk ? `Montrac ${zone}` : `Montrac ${zone} (défaut)`}
+          {watchdogOk ? `Boucle locale ${zone}` : `Boucle ${zone} (défaut)`}
         </text>
       </g>
     );
@@ -250,6 +253,8 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
     const dir = zone === 'A' ? 1 : -1;
     const tablePadX = baseX - 56 * dir;
     const tablePadY = yaskawaY + 12;
+    const handoffX = baseX + 92 * dir;
+    const handoffY = yaskawaY - 18;
     const elbowX = (baseX + eff.x) / 2 + 16 * dir;
     const elbowY = (yaskawaY + eff.y) / 2 + 8;
 
@@ -272,6 +277,27 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           stroke={isSelected ? '#4E93E6' : '#324254'}
           strokeWidth={isSelected ? 2 : 1.2}
         />
+
+        {/* Point d'échange TIAGo (poste_a_out / poste_b_in) */}
+        <circle
+          cx={handoffX}
+          cy={handoffY}
+          r={8}
+          fill="rgba(56, 184, 124, 0.14)"
+          stroke="#38B87C"
+          strokeWidth={1.4}
+          strokeDasharray="2 2"
+        />
+        <text
+          x={handoffX}
+          y={handoffY - 11}
+          textAnchor="middle"
+          fontSize={8.5}
+          fontFamily="monospace"
+          fill="#38B87C"
+        >
+          {zone === 'A' ? 'poste_a_out' : 'poste_b_in'}
+        </text>
 
         <rect
           x={tablePadX - 15}
@@ -376,7 +402,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
       className="synoptic-svg"
       viewBox="0 0 940 445"
       role="img"
-      aria-label="Synoptique Salle 315 MFJA"
+      aria-label="Synoptique Salle 315 MFJA — Liaison exclusive TIAGo entre Bloc A et Bloc B"
     >
       <defs>
         <pattern id="hall-grid-dark" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -387,7 +413,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
       <rect x="8" y="8" width="924" height="429" rx="4" fill="#10161D" stroke="#24303F" strokeWidth="1.2" />
       <rect x="8" y="8" width="924" height="429" rx="4" fill="url(#hall-grid-dark)" />
 
-      {/* Zone A */}
+      {/* Bloc A */}
       <rect
         x="34"
         y="28"
@@ -399,41 +425,53 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         strokeWidth={snapshot.safety.status === 'estop_triggered' ? 2 : 1.2}
       />
       <text x="50" y="52" fontSize="13" fontWeight="700" fill="#E8EEF5">
-        Zone A
+        Bloc A · Poste A (Assemblage Op1)
       </text>
 
-      {/* Zone B */}
+      {/* Bloc B */}
       <rect
         x="514"
         y="28"
         width="392"
         height="392"
         rx="4"
-        fill="rgba(25, 34, 46, 0.38)"
-        stroke="#273444"
-        strokeWidth="1.2"
+        fill="rgba(25, 34, 46, 0.45)"
+        stroke={snapshot.safety.status === 'estop_triggered' ? '#E55353' : '#2C3B4D'}
+        strokeWidth={snapshot.safety.status === 'estop_triggered' ? 2 : 1.2}
       />
-      <text x="530" y="52" fontSize="13" fontWeight="700" fill="#99A9BA">
-        Zone B
+      <text x="530" y="52" fontSize="13" fontWeight="700" fill="#E8EEF5">
+        Bloc B · Poste B (Op2, QC ZED 2 &amp; Reprise TX2)
       </text>
 
-      {/* Couloir central */}
+      {/* Couloir central & nord de navigation TIAGo (aucun convoyeur entre Bloc A et Bloc B) */}
       <rect
-        x="434"
-        y="36"
-        width="72"
-        height="376"
-        rx="2"
-        fill="rgba(16, 22, 29, 0.65)"
-        stroke="#24303F"
-        strokeDasharray="4 4"
+        x="432"
+        y="28"
+        width="76"
+        height="392"
+        rx="3"
+        fill="rgba(56, 184, 124, 0.06)"
+        stroke="#2E4A43"
+        strokeDasharray="5 4"
       />
+      <text x="470" y="46" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#38B87C">
+        COULOIR TIAGo
+      </text>
+      <text x="470" y="236" textAnchor="middle" fontSize="8.5" fontFamily="monospace" fill="#687A8C">
+        AUCUN
+      </text>
+      <text x="470" y="248" textAnchor="middle" fontSize="8.5" fontFamily="monospace" fill="#687A8C">
+        CONVOYEUR
+      </text>
+      <text x="470" y="260" textAnchor="middle" fontSize="8.5" fontFamily="monospace" fill="#687A8C">
+        A ↔ B
+      </text>
 
-      {/* Caméras A et B */}
+      {/* Caméras ZED 2 A et B */}
       <g
         role="button"
         tabIndex={0}
-        aria-label="Caméra Zone A"
+        aria-label="Caméra ZED 2 Bloc A"
         onClick={() => onSelectEquipment('camera_a')}
         onKeyDown={(e) => handleKeySelect(e, 'camera_a', onSelectEquipment)}
         style={{ cursor: 'pointer' }}
@@ -446,31 +484,31 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         />
         <rect x="52" y="116" width="26" height="16" rx="3" fill={selectedId === 'camera_a' ? '#4E93E6' : '#314255'} />
         <text x="52" y="110" fontSize="10" fill="#99A9BA">
-          Cam. A
+          ZED 2 A
         </text>
       </g>
 
       <g
         role="button"
         tabIndex={0}
-        aria-label="Caméra Zone B"
+        aria-label="Caméra ZED 2 Bloc B"
         onClick={() => onSelectEquipment('camera_b')}
         onKeyDown={(e) => handleKeySelect(e, 'camera_b', onSelectEquipment)}
         style={{ cursor: 'pointer' }}
       >
         <polygon
           points="870,126 772,176 772,288"
-          fill="rgba(129, 146, 164, 0.06)"
-          stroke={selectedId === 'camera_b' ? '#4E93E6' : 'rgba(129, 146, 164, 0.18)'}
+          fill="rgba(56, 184, 124, 0.08)"
+          stroke={selectedId === 'camera_b' ? '#4E93E6' : 'rgba(56, 184, 124, 0.25)'}
           strokeDasharray="3 3"
         />
         <rect x="862" y="116" width="26" height="16" rx="3" fill={selectedId === 'camera_b' ? '#4E93E6' : '#314255'} />
-        <text x="888" y="110" textAnchor="end" fontSize="10" fill="#687A8C">
-          Cam. B
+        <text x="888" y="110" textAnchor="end" fontSize="10" fill="#99A9BA">
+          ZED 2 B (QC)
         </text>
       </g>
 
-      {/* KUKA & Stäubli (discrets en veille) */}
+      {/* KUKA & Stäubli */}
       <g
         role="button"
         tabIndex={0}
@@ -478,7 +516,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         onClick={() => onSelectEquipment('kuka_a')}
         onKeyDown={(e) => handleKeySelect(e, 'kuka_a', onSelectEquipment)}
         style={{ cursor: 'pointer' }}
-        opacity={selectedId === 'kuka_a' ? 1 : 0.52}
+        opacity={selectedId === 'kuka_a' ? 1 : 0.58}
       >
         <rect
           x={zoneACx - 52}
@@ -503,7 +541,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         onClick={() => onSelectEquipment('staubli_b')}
         onKeyDown={(e) => handleKeySelect(e, 'staubli_b', onSelectEquipment)}
         style={{ cursor: 'pointer' }}
-        opacity={selectedId === 'staubli_b' ? 1 : 0.52}
+        opacity={snapshot.staubliB.status === 'active' || selectedId === 'staubli_b' ? 1 : 0.78}
       >
         <rect
           x={zoneBCx - 52}
@@ -512,12 +550,18 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           height={40}
           rx={3}
           fill="#19232E"
-          stroke={selectedId === 'staubli_b' ? '#4E93E6' : '#2E3D4F'}
+          stroke={
+            snapshot.staubliB.status === 'active'
+              ? '#EBB52A'
+              : selectedId === 'staubli_b'
+                ? '#4E93E6'
+                : '#2E3D4F'
+          }
         />
         <circle cx={zoneBCx + 16} cy={104} r={9} fill="#C49E38" />
         <line x1={zoneBCx + 16} y1={104} x2={zoneBCx - 20} y2={104} stroke="#C49E38" strokeWidth={5} strokeLinecap="round" />
-        <text x={zoneBCx} y={138} textAnchor="middle" fontSize="10" fill="#687A8C">
-          Stäubli TX2
+        <text x={zoneBCx} y={138} textAnchor="middle" fontSize="10" fill="#99A9BA">
+          Stäubli TX2 (Reprise)
         </text>
       </g>
 
@@ -545,16 +589,29 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
       {renderYaskawa(zoneACx, effA, 'A', snapshot.yaskawaA, snapshot.partLocation === 'table_a')}
       {renderYaskawa(zoneBCx, effB, 'B', snapshot.yaskawaB, snapshot.partLocation === 'table_b')}
 
-      {snapshot.activeScenarioCode === 'J2' && (
+      {/* Trajectoire permanente de liaison exclusive Bloc A <-> Bloc B par TIAGo */}
+      <g aria-label="Trajectoire TIAGo Bloc A vers Bloc B">
         <path
-          d="M 470 120 L 432 305 L 508 305"
+          d="M 322 330 L 378 326 L 562 326 L 618 330"
           fill="none"
-          stroke="#4E93E6"
-          strokeWidth="1.8"
-          strokeDasharray="5 4"
+          stroke={snapshot.partLocation === 'tiago' ? '#4E93E6' : '#38B87C'}
+          strokeWidth={snapshot.partLocation === 'tiago' ? 2.6 : 1.9}
+          strokeDasharray="6 4"
         />
-      )}
+        <path
+          d="M 470 88 L 470 326"
+          fill="none"
+          stroke="rgba(56, 184, 124, 0.45)"
+          strokeWidth="1.4"
+          strokeDasharray="4 4"
+        />
+        <rect x="380" y="388" width="180" height="22" rx="3" fill="#132220" stroke="#38B87C" strokeWidth="1" />
+        <text x="470" y="403" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#38B87C">
+          LIEN EXCLUSIF A → B : TIAGo
+        </text>
+      </g>
 
+      {/* Robot mobile collaboratif TIAGo */}
       <g
         role="button"
         tabIndex={0}
@@ -563,15 +620,25 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         onKeyDown={(e) => handleKeySelect(e, 'tiago', onSelectEquipment)}
         style={{ cursor: 'pointer' }}
         transform={`translate(${tiagoPos.x}, ${tiagoPos.y})`}
-        opacity={snapshot.tiago.status === 'out_of_scope' && selectedId !== 'tiago' ? 0.5 : 1}
       >
+        {(humanInZone || speedScale < 0.99) && (
+          <circle
+            cx={0}
+            cy={0}
+            r={31}
+            fill="rgba(235, 181, 42, 0.12)"
+            stroke="#EBB52A"
+            strokeWidth={1.5}
+            strokeDasharray="4 3"
+          />
+        )}
         <circle
           cx={0}
           cy={0}
           r={20}
           fill="#19232E"
           stroke={statusStroke(snapshot.tiago.status)}
-          strokeWidth={selectedId === 'tiago' ? 2.4 : 1.6}
+          strokeWidth={selectedId === 'tiago' ? 2.6 : 1.8}
         />
         <circle cx={0} cy={-3} r={8} fill="#99A9BA" />
         <rect x={-9} y={7} width={18} height={5} rx={2} fill="#4F6275" />

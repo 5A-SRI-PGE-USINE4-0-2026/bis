@@ -323,12 +323,10 @@ class HmiStateStore:
             'yaw': -1.5708,
             'updated_at': 0.0,
         }
-        self._bridge_pose: Dict[str, float] = {
-            'x': -11.85,
-            'y': -4.515,
-            'z': 0.8393,
-            'yaw': 0.0,
-            'updated_at': 0.0,
+        self._robot_joints: Dict[str, Dict[str, Any]] = {
+            'poste_a': {'joints_deg': [0.0] * 6, 'updated_at': 0.0},
+            'poste_b': {'joints_deg': [0.0] * 6, 'updated_at': 0.0},
+            'staubli': {'joints_deg': [0.0] * 6, 'updated_at': 0.0},
         }
 
         self._stations: Dict[str, Dict[str, Any]] = {
@@ -424,7 +422,7 @@ class HmiStateStore:
             self._ros_connected = bool(connected)
 
     @staticmethod
-    def parse_active_plan(raw_json: str) -> List[Dict[str, Any]]:
+    def parse_active_plan(raw_json: str, line_state: str = '') -> List[Dict[str, Any]]:
         """Parse `CellKpi.active_plan_json` into a normalized list of plan step dicts."""
         if not raw_json:
             return []
@@ -433,25 +431,52 @@ class HmiStateStore:
         except (TypeError, json.JSONDecodeError):
             return []
 
+        completed_steps: Optional[int] = None
         if isinstance(parsed, dict):
             steps = parsed.get('steps') or parsed.get('actions') or parsed.get('plan') or []
             if not isinstance(steps, list):
                 return []
+            comp_raw = parsed.get('completed_steps')
+            if isinstance(comp_raw, (int, float)):
+                completed_steps = max(0, int(comp_raw))
         elif isinstance(parsed, list):
             steps = parsed
         else:
             return []
 
+        line_up = (line_state or '').strip().upper()
         normalized: List[Dict[str, Any]] = []
         for idx, item in enumerate(steps):
             if isinstance(item, dict):
+                act = str(
+                    item.get('action_name')
+                    or item.get('action')
+                    or item.get('name')
+                    or item.get('raw_action')
+                    or item.get('pddl')
+                    or f'step_{idx + 1}'
+                )
+                if item.get('status') is not None and str(item.get('status')).strip():
+                    st_val = str(item.get('status')).strip().lower()
+                elif completed_steps is not None or line_up:
+                    done_n = completed_steps if completed_steps is not None else 0
+                    if line_up == 'COMPLETED' or idx < done_n:
+                        st_val = 'done'
+                    elif idx == done_n and line_up in ('ESTOP', 'FAULT', 'ERROR'):
+                        st_val = 'error'
+                    elif idx == done_n and line_up in ('RUNNING', 'PAUSED'):
+                        st_val = 'active'
+                    else:
+                        st_val = 'pending'
+                else:
+                    st_val = 'pending'
                 normalized.append({
                     'index': item.get('index', idx),
-                    'action': str(item.get('action') or item.get('name') or item.get('pddl') or f'step_{idx}'),
-                    'status': str(item.get('status', 'pending')).lower(),
+                    'action': act,
+                    'status': st_val,
                     'station': str(item.get('station') or item.get('actor') or ''),
                     'part_id': str(item.get('part_id', '')),
-                    'detail': str(item.get('detail') or item.get('description') or ''),
+                    'detail': str(item.get('detail') or item.get('description') or item.get('raw_action') or ''),
                 })
             else:
                 normalized.append({
@@ -491,7 +516,7 @@ class HmiStateStore:
                 'active_plan_json': raw_plan,
                 'updated_at': now,
             })
-            self._active_plan = self.parse_active_plan(raw_plan)
+            self._active_plan = self.parse_active_plan(raw_plan, self._kpi['line_state'])
 
     def update_safety(self, data: Dict[str, Any]) -> None:
         now = time.time()
@@ -527,8 +552,18 @@ class HmiStateStore:
                 self._human_pose = pose
             elif target == 'tiago':
                 self._tiago_pose = pose
-            elif target == 'bridge':
-                self._bridge_pose = pose
+
+    def update_robot_joints(self, robot_id: str, positions_rad: List[float]) -> None:
+        key = robot_id.strip().lower()
+        if not key:
+            return
+        now = time.time()
+        deg = [round(math.degrees(_safe_float(v)), 2) for v in (positions_rad or [])[:6]]
+        while len(deg) < 6:
+            deg.append(0.0)
+        with self._lock:
+            self._ros_connected = True
+            self._robot_joints[key] = {'joints_deg': deg, 'updated_at': now}
 
     def update_station_status(self, data: Dict[str, Any]) -> None:
         station_id = str(data.get('station_id', '')).strip()
@@ -756,12 +791,13 @@ class HmiStateStore:
                 'timestamp': now,
                 'uptime_sec': round(now - self._start_time, 2),
                 'ros_connected': self._ros_connected,
+                'inter_bloc_link': 'tiago',
                 'kpi': dict(self._kpi),
                 'active_plan': list(self._active_plan),
                 'safety': dict(self._safety),
                 'human_pose': dict(self._human_pose),
                 'tiago_pose': dict(self._tiago_pose),
-                'bridge_pose': dict(self._bridge_pose),
+                'robot_joints': {k: dict(v) for k, v in self._robot_joints.items()},
                 'stations': {k: dict(v) for k, v in self._stations.items()},
                 'shuttles': {k: dict(v) for k, v in self._shuttles.items()},
                 'shuttles_all': [dict(v) for v in self._shuttles_by_key.values()],

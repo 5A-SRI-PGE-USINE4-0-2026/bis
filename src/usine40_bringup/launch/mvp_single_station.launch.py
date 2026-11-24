@@ -13,7 +13,7 @@ Honor CDC §2.3 & §6 incremental MVP scope:
 
 import os
 
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
@@ -49,8 +49,6 @@ def _setup_mvp(context, *args, **kwargs):
     del args, kwargs
     bringup_share = get_package_share_directory('usine40_bringup')
     usine40_desc_share = get_package_share_directory('usine40_description')
-    mfja_desc_share = get_package_share_directory('mfja_3rd_floor_description')
-    control_share = get_package_share_directory('mfja_robot_control_config')
 
     world_entity_name = LaunchConfiguration('world_name').perform(context).strip()
     enable_gazebo = _as_bool(LaunchConfiguration('enable_gazebo').perform(context))
@@ -59,8 +57,19 @@ def _setup_mvp(context, *args, **kwargs):
     start_paused = LaunchConfiguration('start_paused')
     gz_partition = LaunchConfiguration('gz_partition')
 
+    mfja_desc_share = ''
+    control_share = ''
+    if enable_gazebo:
+        mfja_desc_share = get_package_share_directory('mfja_3rd_floor_description')
+        control_share = get_package_share_directory('mfja_robot_control_config')
+    else:
+        try:
+            mfja_desc_share = get_package_share_directory('mfja_3rd_floor_description')
+        except PackageNotFoundError:
+            mfja_desc_share = ''
+
     usine40_models = os.path.join(usine40_desc_share, 'models')
-    mfja_models = os.path.join(mfja_desc_share, 'models')
+    mfja_models = os.path.join(mfja_desc_share, 'models') if mfja_desc_share else ''
     merged_model_path = _merge_gz_paths('GZ_SIM_MODEL_PATH', [usine40_models, mfja_models])
     merged_resource_path = _merge_gz_paths('GZ_SIM_RESOURCE_PATH', [usine40_models, mfja_models])
 
@@ -247,6 +256,11 @@ def _setup_mvp(context, *args, **kwargs):
                             ),
                             launch_arguments={
                                 'port': LaunchConfiguration('hmi_port'),
+                                'ws_port': LaunchConfiguration('ws_port'),
+                                'gz_sim': 'true' if enable_gazebo else 'false',
+                                'enable_mfja_orchestrator': LaunchConfiguration(
+                                    'enable_mfja_orchestrator'
+                                ),
                                 'use_sim_time': 'false',
                             }.items(),
                         ),
@@ -307,6 +321,17 @@ def generate_launch_description() -> LaunchDescription:
             'hmi_port',
             default_value='8080',
             description='HTTP port for Lot 7 Web HMI dashboard.',
+        ),
+        DeclareLaunchArgument(
+            'ws_port',
+            default_value='9090',
+            description='WebSocket rosbridge port for merged mfja_orchestrator.',
+        ),
+        DeclareLaunchArgument(
+            'enable_mfja_orchestrator',
+            default_value='true',
+            choices=['true', 'false'],
+            description='Start merged mfja_orchestrator alongside Lot 7 HMI.',
         ),
         DeclareLaunchArgument(
             'enable_ros1_bridge_adapter',

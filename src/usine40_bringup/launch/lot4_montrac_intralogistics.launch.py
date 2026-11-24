@@ -1,4 +1,4 @@
-"""Modular launch file for Lot 4 — Montrac Dual-Rail Sequencer & Inter-Cell Transfer Bridge."""
+"""Modular launch file for Lot 4 — Montrac Intra-Bloc Sequencer (independent Zone A & Zone B loops)."""
 
 import os
 
@@ -45,7 +45,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             'world_name',
             default_value='usine40_room315',
-            description='Gazebo world entity name for bridge carriage set_pose service.',
+            description='Gazebo world entity name.',
         ),
         DeclareLaunchArgument(
             'params_file',

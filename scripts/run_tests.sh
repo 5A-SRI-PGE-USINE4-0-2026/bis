@@ -1,22 +1,34 @@
 #!/usr/bin/env bash
-# Automated offline unit test runner across all Usine 4.0 packages (zero Gazebo required).
+# Automated offline unit test runner across all Usine 4.0 packages + mfja_orchestrator (zero Gazebo required).
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# Detect best pytest runner with access to system site-packages (PIL, numpy, cv2, yaml)
+EXTRA_PY_PATHS="${WS_DIR}/src/usine40_supervision:${WS_DIR}/ros2_ws/src/mfja_orchestrator"
+
+# Detect best pytest runner across native Linux, Git Bash, and WSL-on-Windows
 run_pkg_tests() {
   local pkg_dir="$1"
   local test_dir="$2"
 
-  if python3 -c "import pytest" >/dev/null 2>&1; then
-    PYTHONPATH="${pkg_dir}:${PYTHONPATH:-}" python3 -m pytest -v "${test_dir}"
+  if command -v python3 >/dev/null 2>&1 && python3 -c "import pytest" >/dev/null 2>&1; then
+    PYTHONPATH="${pkg_dir}:${EXTRA_PY_PATHS}:${PYTHONPATH:-}" python3 -m pytest -v "${test_dir}"
   elif command -v pytest >/dev/null 2>&1; then
-    PYTHONPATH="${pkg_dir}:/usr/lib/python3/dist-packages:${PYTHONPATH:-}" pytest -v "${test_dir}"
+    PYTHONPATH="${pkg_dir}:${EXTRA_PY_PATHS}:/usr/lib/python3/dist-packages:${PYTHONPATH:-}" pytest -v "${test_dir}"
+  elif command -v python >/dev/null 2>&1 && python -c "import pytest" >/dev/null 2>&1; then
+    PYTHONPATH="${pkg_dir}:${EXTRA_PY_PATHS}:${PYTHONPATH:-}" python -m pytest -v "${test_dir}"
+  elif command -v python.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1 && python.exe -c "import pytest" >/dev/null 2>&1; then
+    local win_ws win_pkg win_sup win_mfja win_test
+    win_ws="$(wslpath -w "${WS_DIR}")"
+    win_pkg="$(wslpath -w "${pkg_dir}")"
+    win_sup="$(wslpath -w "${WS_DIR}/src/usine40_supervision")"
+    win_mfja="$(wslpath -w "${WS_DIR}/ros2_ws/src/mfja_orchestrator")"
+    win_test="$(wslpath -w "${test_dir}")"
+    python.exe -c "import sys, pytest; sys.path[:0] = [r'${win_pkg}', r'${win_sup}', r'${win_mfja}']; raise SystemExit(pytest.main(['--rootdir', r'${win_ws}', '-v', r'${win_test}']))"
   else
-    PYTHONPATH="${pkg_dir}:${PYTHONPATH:-}" python3 -m unittest discover -v -s "${test_dir}" -p "test_*.py"
+    PYTHONPATH="${pkg_dir}:${EXTRA_PY_PATHS}:${PYTHONPATH:-}" python3 -m unittest discover -v -s "${test_dir}" -p "test_*.py"
   fi
 }
 
@@ -29,7 +41,12 @@ declare -a PASSED_PKGS=()
 declare -a FAILED_PKGS=()
 TOTAL_SUITES=0
 
-for pkg_path in "${WS_DIR}"/src/usine40_*; do
+CANDIDATE_PKGS=("${WS_DIR}"/src/usine40_*)
+if [[ -d "${WS_DIR}/ros2_ws/src/mfja_orchestrator" ]]; then
+  CANDIDATE_PKGS+=("${WS_DIR}/ros2_ws/src/mfja_orchestrator")
+fi
+
+for pkg_path in "${CANDIDATE_PKGS[@]}"; do
   [[ -d "${pkg_path}" ]] || continue
   pkg_name="$(basename "${pkg_path}")"
   test_dir="${pkg_path}/test"

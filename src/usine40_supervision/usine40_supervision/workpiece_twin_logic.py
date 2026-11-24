@@ -1,7 +1,7 @@
 """Pure-Python workpiece digital twin state & Gazebo visual-variant pose engine.
 
 Zero ROS 2 dependencies. Manages workpiece lifecycle, dynamic holder tracking
-(TIAGo, Montrac left/right shuttles, inter-cell bridge, static cell anchors),
+(TIAGo, local Montrac left/right shuttles, static cell anchors),
 and visual variant selection (`usine40_part_raw`, `usine40_part_op1_ok`,
 `usine40_part_ok`, `usine40_part_defect`).
 """
@@ -19,13 +19,14 @@ DEFAULT_ANCHORS: Dict[str, Pose4D] = {
     'stock': (-9.00, -0.80, 0.76, 0.0),
     'expedition': (-16.60, -0.80, 0.76, 0.0),
     'poste_a_in': (-10.45, -2.55, 0.66, 0.0),
+    'poste_a_out': (-10.45, -2.55, 0.66, 0.0),
     'poste_a_fixture': (-10.85, -2.95, 0.66, 0.0),
     'poste_a_ee': (-10.60, -3.10, 1.05, 0.0),
     'left_slot_1': (-10.3201, -3.8648, 0.8993, 3.1404),
     'left_slot_3': (-10.6102, -5.5426, 0.8993, 0.0),
-    'bridge_default': (-12.785, -4.515, 0.8993, 0.0),
     'right_slot_1': (-14.9498, -3.8561, 0.8993, 3.1398),
     'right_slot_3': (-15.2399, -5.5358, 0.8993, -0.0011),
+    'poste_b_in': (-15.10, -2.55, 0.66, 0.0),
     'poste_b_fixture': (-14.75, -2.95, 0.66, 0.0),
     'poste_b_out': (-15.10, -2.55, 0.66, 0.0),
     'poste_b_ee': (-14.95, -3.10, 1.05, 0.0),
@@ -41,6 +42,9 @@ HOLDER_ALIASES: Dict[str, str] = {
     'zone_expedition': 'expedition',
     'expedition_table': 'expedition',
     'world_expedition': 'expedition',
+    'zone_poste_a_in': 'poste_a_in',
+    'zone_poste_a_out': 'poste_a_out',
+    'poste_a_handoff': 'poste_a_out',
     'poste_a': 'poste_a_fixture',
     'poste_a_arm': 'poste_a_ee',
     'yaskawa_hc10dt_1': 'poste_a_ee',
@@ -48,6 +52,9 @@ HOLDER_ALIASES: Dict[str, str] = {
     'dzi3l': 'left_slot_3',
     'dzi1r': 'right_slot_1',
     'dzi3r': 'right_slot_3',
+    'zone_poste_b_in': 'poste_b_in',
+    'poste_b_handoff': 'poste_b_in',
+    'zone_poste_b_out': 'poste_b_out',
     'poste_b': 'poste_b_fixture',
     'poste_b_arm': 'poste_b_ee',
     'yaskawa_hc10_1': 'poste_b_ee',
@@ -68,10 +75,6 @@ HOLDER_ALIASES: Dict[str, str] = {
     'shuttle_right': 'right_shuttle',
     'right_shuttle_1': 'right_shuttle',
     'room315_right_shuttle_1': 'right_shuttle',
-    'bridge': 'montrac_bridge',
-    'transfer_bridge': 'montrac_bridge',
-    'transfer_carriage': 'montrac_bridge',
-    'usine40_transfer_carriage': 'montrac_bridge',
 }
 
 RAW_STAGES = {
@@ -86,10 +89,11 @@ RAW_STAGES = {
 OP1_STAGES = {
     'OP1_DONE',
     'POSTE_A_OP1',
-    'ON_MONTRAC_A_TO_B',
+    'POSTE_A_OUT',
     'IN_TRANSIT_A_TO_B',
+    'TIAGO_A_TO_B',
     'LEFT_SHUTTLE',
-    'BRIDGE',
+    'POSTE_B_IN',
     'AT_POSTE_B',
     'ARRIVED_POSTE_B',
 }
@@ -170,7 +174,6 @@ class WorkpieceTwinEngine:
         defect_yaw_offset_rad: float = 0.45,
         tiago_carry_offset: Sequence[float] = (0.38, 0.0, 0.88),
         shuttle_z_offset: float = 0.06,
-        bridge_z_offset: float = 0.06,
     ) -> None:
         self.anchors: Dict[str, Pose4D] = dict(DEFAULT_ANCHORS)
         if anchors:
@@ -201,7 +204,6 @@ class WorkpieceTwinEngine:
             off.append(0.0)
         self.tiago_carry_offset = (float(off[0]), float(off[1]), float(off[2]))
         self.shuttle_z_offset = float(shuttle_z_offset)
-        self.bridge_z_offset = float(bridge_z_offset)
 
         self.workpieces: Dict[str, WorkpieceRecord] = {}
         self.active_part_id: Optional[str] = None
@@ -209,7 +211,6 @@ class WorkpieceTwinEngine:
         self.tiago_pose: Optional[Pose4D] = None
         self.left_shuttle_pose: Optional[Pose4D] = None
         self.right_shuttle_pose: Optional[Pose4D] = None
-        self.bridge_pose: Optional[Pose4D] = None
 
     @staticmethod
     def canonicalize_holder(holder: str) -> str:
@@ -224,9 +225,6 @@ class WorkpieceTwinEngine:
 
     def update_right_shuttle_pose(self, x: float, y: float, z: float, yaw: float) -> None:
         self.right_shuttle_pose = (float(x), float(y), float(z), float(yaw))
-
-    def update_bridge_pose(self, x: float, y: float, z: float, yaw: float) -> None:
-        self.bridge_pose = (float(x), float(y), float(z), float(yaw))
 
     def resolve_holder_pose(self, holder: str) -> Pose4D:
         """Compute current world pose (x, y, z, yaw) for a static or dynamic holder."""
@@ -255,12 +253,6 @@ class WorkpieceTwinEngine:
                 sx, sy, sz, syaw = self.right_shuttle_pose
                 return (sx, sy, sz + self.shuttle_z_offset, syaw)
             return self.anchors['right_slot_1']
-
-        if canon == 'montrac_bridge':
-            if self.bridge_pose is not None:
-                bx, by, bz, byaw = self.bridge_pose
-                return (bx, by, bz + self.bridge_z_offset, byaw)
-            return self.anchors['bridge_default']
 
         if canon in self.anchors:
             return self.anchors[canon]

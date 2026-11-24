@@ -39,16 +39,16 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     <div className="page-container">
       <section className="panel-block">
         <div className="panel-header">
-          <h2 className="section-title">Connexion rosbridge (lecture seule)</h2>
+          <h2 className="section-title">Pont WebSocket Bidirectionnel ROS 2 (mfja_orchestrator)</h2>
           <span className={`state-badge ${snapshot.gzSimFlag ? 'active' : 'ready'} mono`}>
-            gz_sim:={snapshot.gzSimFlag ? 'true' : 'false'}
+            gz_sim:={snapshot.gzSimFlag ? 'true' : 'false'} · sim_live:={snapshot.simConnected ? 'true' : 'false'}
           </span>
         </div>
         <div className="panel-body">
           <form className="config-form" onSubmit={handleSubmit}>
             <div className="field-group">
               <label className="field-label" htmlFor="rosbridge-url">
-                WebSocket rosbridge_server
+                Serveur WebSocket rosbridge v2 (`mfja_orchestrator` :9090)
               </label>
               <input
                 id="rosbridge-url"
@@ -56,7 +56,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                 className="text-input mono"
                 value={urlDraft}
                 onChange={(e) => setUrlDraft(e.target.value)}
-                placeholder="ws://192.168.x.x:9090"
+                placeholder="ws://localhost:9090"
               />
             </div>
             <button type="submit" className="action-btn primary">
@@ -71,15 +71,17 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
             </button>
           </form>
           <p className="metric-label" style={{ margin: '8px 0 0 0' }}>
-            {sourceMode === 'demo' ? 'Relecture locale active.' : `${connectionDetail} (${connectionState}).`}
+            {sourceMode === 'demo'
+              ? 'Relecture locale active.'
+              : `${connectionDetail} (${connectionState}) · Liaison inter-blocs exclusive : TIAGo.`}
           </p>
         </div>
       </section>
 
       <section className="panel-block">
         <div className="panel-header">
-          <h2 className="section-title">Topics ROS 2 écoutés</h2>
-          <span className="step-meta">Abonnements passifs uniquement</span>
+          <h2 className="section-title">Interfaces ROS 2 &amp; Simulation connectées</h2>
+          <span className="step-meta">Télémétrie temps réel + services `/usine40/*`</span>
         </div>
         <div className="data-table-wrap">
           <table className="data-table">
