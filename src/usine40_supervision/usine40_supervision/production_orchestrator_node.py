@@ -104,6 +104,7 @@ class ProductionOrchestratorNode(Node):
         # Runtime execution flags
         self._estop_active = False
         self._paused = False
+        self._batch_running = False
         self._abort_event = threading.Event()
         self._worker_thread: Optional[threading.Thread] = None
         self._active_plan_state: Dict[str, Any] = {}
@@ -194,7 +195,7 @@ class ProductionOrchestratorNode(Node):
     def _on_safety_status(self, msg: SafetyStatus) -> None:
         with self._lock:
             self._estop_active = bool(msg.estop_active)
-            if self._worker_thread is not None and self._worker_thread.is_alive():
+            if self._batch_running:
                 if self._estop_active:
                     self._kpi.set_line_state('ESTOP')
                 elif self._paused:
@@ -234,6 +235,7 @@ class ProductionOrchestratorNode(Node):
                 batch_id = 'BATCH_' + datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
 
             self._paused = False
+            self._batch_running = True
             self._abort_event.clear()
 
             start_event = self._kpi.start_batch(
@@ -275,7 +277,7 @@ class ProductionOrchestratorNode(Node):
         pause_req = bool(request.data)
         with self._lock:
             self._paused = pause_req
-            if self._worker_thread is not None and self._worker_thread.is_alive():
+            if self._batch_running:
                 if self._estop_active:
                     self._kpi.set_line_state('ESTOP')
                 else:
@@ -303,6 +305,7 @@ class ProductionOrchestratorNode(Node):
             worker.join(timeout=5.0)
 
         with self._lock:
+            self._batch_running = False
             self._kpi.reset()
             self._active_plan_state = {}
             reset_event = self._kpi.record_event(
@@ -686,6 +689,7 @@ class ProductionOrchestratorNode(Node):
                 )
 
             with self._lock:
+                self._batch_running = False
                 finish_rec = self._kpi.finish_batch('COMPLETED')
             self._publish_trace_record(finish_rec)
             self._publish_orchestrator_status('IDLE', 'BATCH_COMPLETED', '', 1.0, f'Batch {batch_id} complete')
@@ -694,6 +698,7 @@ class ProductionOrchestratorNode(Node):
         except _BatchAborted as exc:
             self.get_logger().warn(f'Batch {batch_id} aborted: {exc}')
             with self._lock:
+                self._batch_running = False
                 rec = self._kpi.finish_batch('ABORTED')
             self._publish_trace_record(rec)
             self._publish_orchestrator_status('IDLE', 'BATCH_ABORTED', '', 0.0, str(exc))
@@ -701,6 +706,7 @@ class ProductionOrchestratorNode(Node):
         except Exception as exc:
             self.get_logger().error(f'Batch {batch_id} failed with error: {exc}')
             with self._lock:
+                self._batch_running = False
                 self._kpi.set_current_step(f'ERROR: {exc}')
                 rec = self._kpi.finish_batch('FAULT')
             self._publish_trace_record(rec)

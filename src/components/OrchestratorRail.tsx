@@ -76,6 +76,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
             <span className="field-label">Quantité</span>
             <input
               type="number"
+              data-testid="input-order-qty"
               min={1}
               max={20}
               className="text-input mono"
@@ -86,6 +87,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
           <label className="field-group">
             <span className="field-label">Défaut simulé</span>
             <select
+              data-testid="select-order-defect"
               className="text-input"
               value={defectIdx}
               onChange={(e) => setDefectIdx(Number(e.target.value))}
@@ -102,6 +104,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
           <label className="chk-item">
             <input
               type="checkbox"
+              data-testid="chk-order-qc"
               checked={enableQc}
               onChange={(e) => setEnableQc(e.target.checked)}
             />
@@ -110,6 +113,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
           <label className="chk-item">
             <input
               type="checkbox"
+              data-testid="chk-order-rework"
               checked={enableRework}
               onChange={(e) => setEnableRework(e.target.checked)}
             />
@@ -120,6 +124,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
         <div className="ctrl-actions-row">
           <button
             type="button"
+            data-testid="btn-launch-order"
             className="action-btn primary"
             disabled={!canCommand}
             onClick={() =>
@@ -136,6 +141,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
           </button>
           <button
             type="button"
+            data-testid="btn-pause-order"
             className="action-btn"
             disabled={!canCommand}
             onClick={onTogglePause}
@@ -145,6 +151,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
           </button>
           <button
             type="button"
+            data-testid="btn-reset-cell"
             className="action-btn"
             disabled={!canCommand}
             onClick={onReset}
@@ -213,6 +220,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
           <h2 className="section-title">Contrôle Qualité ZED 2</h2>
           <button
             type="button"
+            data-testid="btn-toggle-mjpeg"
             className="scenario-chip"
             onClick={() => setShowLiveCams((v) => !v)}
           >
@@ -240,7 +248,11 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
             {showLiveCams && (
               <img
                 className="qc-thumb"
-                src={`${hmiBase}/api/camera/poste_a.jpg`}
+                src={`${hmiBase}/api/camera/poste_a.mjpg`}
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.src.endsWith('.jpg')) img.src = `${hmiBase}/api/camera/poste_a.jpg`;
+                }}
                 alt="ZED 2 Poste A"
               />
             )}
@@ -267,7 +279,11 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
             {showLiveCams && (
               <img
                 className="qc-thumb"
-                src={`${hmiBase}/api/camera/poste_b.jpg`}
+                src={`${hmiBase}/api/camera/poste_b.mjpg`}
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.src.endsWith('.jpg')) img.src = `${hmiBase}/api/camera/poste_b.jpg`;
+                }}
                 alt="ZED 2 Poste B"
               />
             )}

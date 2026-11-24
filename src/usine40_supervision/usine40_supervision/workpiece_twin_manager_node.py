@@ -103,9 +103,9 @@ class WorkpieceTwinManagerNode(Node):
             f'/world/{self._world_name}/set_pose',
             callback_group=self._cb_group,
         )
-        self._in_flight: Dict[str, bool] = {}
-        self._last_sent_pose: Dict[str, Pose4D] = {}
-        self._last_keepalive_ts: float = 0.0
+        self._in_flight_since: Dict[str, float] = {}
+        self._in_flight_timeout_sec: float = 0.45
+        self._confirmed_pose: Dict[str, Pose4D] = {}
         self._has_left_pose_cmd = False
         self._has_right_pose_cmd = False
 
@@ -261,14 +261,11 @@ class WorkpieceTwinManagerNode(Node):
                 simulated_defect=request.simulated_defect,
                 defect_type=request.defect_type,
             )
-            # Force immediate Gazebo sync on any management mutation
-            self._last_sent_pose.clear()
-
         response.success = success
         response.message = message
         response.state = self._record_to_msg(rec)
 
-        self._sync_gazebo_and_publish(force_sync=True)
+        self._sync_gazebo_and_publish(force_sync=False)
         self.get_logger().info(f'Workpiece manage: {message}')
         return response
 
@@ -277,7 +274,9 @@ class WorkpieceTwinManagerNode(Node):
     # ------------------------------------------------------------------
 
     def _dispatch_set_pose(self, entity_name: str, pose: Pose4D) -> None:
-        if self._in_flight.get(entity_name, False):
+        now_mono = time.monotonic()
+        inflight_ts = self._in_flight_since.get(entity_name)
+        if inflight_ts is not None and (now_mono - inflight_ts) < self._in_flight_timeout_sec:
             return
         if not self._set_pose_client.service_is_ready():
             return
@@ -294,29 +293,35 @@ class WorkpieceTwinManagerNode(Node):
         req.pose.orientation.z = qz
         req.pose.orientation.w = qw
 
-        self._in_flight[entity_name] = True
-        self._last_sent_pose[entity_name] = pose
+        self._in_flight_since[entity_name] = now_mono
         future = self._set_pose_client.call_async(req)
 
-        def _done(_fut, name: str = entity_name) -> None:
-            self._in_flight[name] = False
+        def _done(
+            fut,
+            name: str = entity_name,
+            sent_ts: float = now_mono,
+            sent_pose: Pose4D = pose,
+        ) -> None:
+            try:
+                res = fut.result()
+                if res is not None and bool(res.success):
+                    self._confirmed_pose[name] = sent_pose
+            except Exception:
+                pass
+            if self._in_flight_since.get(name) == sent_ts:
+                self._in_flight_since.pop(name, None)
 
         future.add_done_callback(_done)
 
     def _sync_gazebo_and_publish(self, force_sync: bool = False) -> None:
-        now_mono = time.monotonic()
-        keepalive_due = (now_mono - self._last_keepalive_ts) >= 1.0
-        if keepalive_due or force_sync:
-            self._last_keepalive_ts = now_mono
-
         with self._lock:
             variant_poses = self._engine.compute_gazebo_variant_poses()
             active_rec = self._engine.refresh_active_pose()
             all_states = self._engine.get_all_states_list()
 
         for entity_name, target_pose in variant_poses.items():
-            last_pose = self._last_sent_pose.get(entity_name)
-            if force_sync or keepalive_due or self._pose_changed(last_pose, target_pose):
+            confirmed = self._confirmed_pose.get(entity_name)
+            if force_sync or self._pose_changed(confirmed, target_pose):
                 self._dispatch_set_pose(entity_name, target_pose)
 
         states_msg = String()

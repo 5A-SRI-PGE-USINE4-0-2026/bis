@@ -107,6 +107,7 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
             <form className="nl-form" onSubmit={handleSubmitNl}>
               <textarea
                 rows={2}
+                data-testid="input-nl-prompt"
                 className="nl-textarea"
                 value={nlDraft}
                 onChange={(e) => setNlDraft(e.target.value)}
@@ -115,6 +116,7 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
               <div className="scenario-quick-row">
                 <button
                   type="button"
+                  data-testid="btn-nl-preset-fr"
                   className="scenario-chip"
                   onClick={() => setNlDraft(NL_PRESETS[0])}
                 >
@@ -122,6 +124,7 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-testid="btn-nl-preset-en"
                   className="scenario-chip"
                   onClick={() => setNlDraft(NL_PRESETS[1])}
                 >
@@ -129,6 +132,7 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-testid="btn-nl-preset-reject"
                   className="scenario-chip"
                   onClick={() => setNlDraft(NL_PRESETS[2])}
                 >
@@ -136,13 +140,19 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
                 </button>
               </div>
               <div className="ctrl-actions-row">
-                <button type="submit" className="action-btn primary" disabled={!canCommand}>
+                <button
+                  type="submit"
+                  data-testid="btn-nl-submit"
+                  className="action-btn primary"
+                  disabled={!canCommand}
+                >
                   <Sparkles size={13} aria-hidden="true" />
                   Générer &amp; Valider Plan PDDL
                 </button>
                 {vlaCandidate.verdict === 'validated' && vlaCandidate.steps.length > 0 && (
                   <button
                     type="button"
+                    data-testid="btn-nl-approve"
                     className="action-btn"
                     disabled={!canCommand}
                     onClick={() => onApproveNl(vlaCandidate.proposalId ?? '', true)}

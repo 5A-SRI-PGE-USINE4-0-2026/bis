@@ -13,11 +13,12 @@ Simulation complète **ROS 2 Jazzy + Gazebo Harmonic** et **IHM Web React/TypeSc
 
 ---
 
-## Démonstration vidéo complète (Gazebo 3D + ZED 2 + Supervision)
+## Démonstration vidéo complète (IHM React Live + Gazebo 3D + ZED 2 + Supervision)
 
-- 🎬 **[docs/media/usine40_e2e_demo.mp4](docs/media/usine40_e2e_demo.mp4)** (`1280×720` H.264, `65 s`, `1.2 MB`) — enregistrement complet du cas d'usage E2E Gazebo 3D + ZED 2 + Supervision.
-- 🎬 **[docs/images/demonstration-ihm.webm](docs/images/demonstration-ihm.webm)** — capture de l'IHM React connectée au pont WebSocket.
-- Reproduire la capture vidéo Gazebo : `python3 scripts/record_e2e_video.py`
+- 🎬 **[docs/media/usine40_ihm_sim_e2e_demo.mp4](docs/media/usine40_ihm_sim_e2e_demo.mp4)** (`1920×1080` H.264 `yuv420p`, `~84 s`) — démonstration E2E complète côte-à-côte montrant **simultanément** l'IHM React en direct (`Simulation ROS 2 Live` sur `:8080/ihm/` ↔ `ws://localhost:9090`) et la simulation 3D Gazebo Harmonic de la Salle 315 + flux QC OpenCV ZED 2 Poste A & Poste B (garde-fou Lot 8 NL→PDDL rejetant tout convoyeur A↔B, transfert inter-blocs exclusif par TIAGo sur Pièce #1 nominale et Pièce #2 avec défaut + reprise Stäubli TX2, sécurité ISO/TS 15066, arrêt d'urgence global et KPIs OEE/TRS).
+- 🎬 **[docs/media/usine40_e2e_demo.mp4](docs/media/usine40_e2e_demo.mp4)** (`1280×720` H.264, `65 s`, `1.2 MB`) — vue dédiée Gazebo 3D + ZED 2 + Supervision.
+- 🎬 **[docs/images/demonstration-ihm.webm](docs/images/demonstration-ihm.webm)** — capture dédiée de l'IHM React connectée au pont WebSocket.
+- Reproduire la capture vidéo côte-à-côte `1920×1080` (IHM + Gazebo + ZED 2) : `python3 scripts/record_e2e_video.py`
 
 ---
 

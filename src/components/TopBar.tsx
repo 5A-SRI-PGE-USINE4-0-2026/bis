@@ -62,6 +62,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <nav className="top-nav" aria-label="Navigation">
         <button
           type="button"
+          data-testid="tab-cell"
           className="nav-tab"
           aria-current={activeTab === 'cell' ? 'page' : undefined}
           onClick={() => onSelectTab('cell')}
@@ -71,6 +72,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
         <button
           type="button"
+          data-testid="tab-supervisor"
           className="nav-tab"
           aria-current={activeTab === 'supervisor' ? 'page' : undefined}
           onClick={() => onSelectTab('supervisor')}
@@ -80,6 +82,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
         <button
           type="button"
+          data-testid="tab-ros"
           className="nav-tab"
           aria-current={activeTab === 'ros' ? 'page' : undefined}
           onClick={() => onSelectTab('ros')}
@@ -92,6 +95,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="top-status-cluster">
         <button
           type="button"
+          data-testid="btn-human-toggle"
           className={`top-ctrl-btn ${humanInZone ? 'warning' : ''}`}
           disabled={!canCommand}
           onClick={onToggleHuman}
@@ -103,6 +107,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
+          data-testid="btn-estop-toggle"
           className={`top-ctrl-btn estop ${estopActive ? 'latched' : ''}`}
           disabled={!canCommand}
           onClick={onToggleEstop}

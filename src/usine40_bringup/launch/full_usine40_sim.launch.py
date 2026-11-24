@@ -108,9 +108,9 @@ def _setup_full_simulation(context, *args, **kwargs):
             '<uri>model://room_315</uri>',
             '<uri>model://room_315_visual_only</uri>',
         )
-        # Use 100 Hz physics step and 1 Hz live 640x480 ZED 2 cameras for high RTF on CPU-only VMs
+        # Use 100 Hz physics step and 3 Hz live 640x480 ZED 2 cameras for responsive QC on CPU-only VMs
         src_xml = src_xml.replace('<max_step_size>0.005</max_step_size>', '<max_step_size>0.010</max_step_size>')
-        src_xml = src_xml.replace('<update_rate>10</update_rate>', '<update_rate>1</update_rate>')
+        src_xml = src_xml.replace('<update_rate>10</update_rate>', '<update_rate>3</update_rate>')
         tmp_stem = os.path.join(tempfile.gettempdir(), f'{world_entity_name}_cpu_{os.getpid()}')
         with open(tmp_stem + '.world', 'w', encoding='utf-8') as fh:
             fh.write(src_xml)
