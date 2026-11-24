@@ -2,9 +2,18 @@
 build/
 install/
 log/
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
 
 # Upstream repo (cloned separately into src/mfja_3rd_floor_gz)
 src/mfja_3rd_floor_gz
+
+# Node / Vite
+node_modules/
+dist/
+*.local
+tsconfig.tsbuildinfo
 
 # Python / pytest caches
 __pycache__/
@@ -12,6 +21,9 @@ __pycache__/
 *$py.class
 .pytest_cache/
 *.egg-info/
+
+# Local documents
+*.docx
 
 # Editor / OS
 .vscode/

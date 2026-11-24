@@ -1,26 +1,43 @@
-# Usine 4.0 Collaborative — Démonstrateur Salle 315 (MFJA) · ROS 2 Jazzy & Gazebo Harmonic
+# Usine 4.0 Collaborative — Démonstrateur Salle 315 (MFJA) · ROS 2 Jazzy, Gazebo Harmonic & IHM Supervision
 
-Simulation complète **ROS 2 Jazzy + Gazebo Harmonic** du démonstrateur de ligne de production reconfigurable de la **Salle 315 (3ème étage de la MFJA, UPSSITECH — Département SRI)**, couvrant les lots **L1 à L8** :
+Simulation complète **ROS 2 Jazzy + Gazebo Harmonic** et **IHM Web React/TypeScript + Orchestrateur L1** du démonstrateur de ligne de production reconfigurable de la **Salle 315 (3ème étage de la MFJA, UPSSITECH — Département SRI)**, couvrant les lots **L1 à L8** :
 
-- **L1 — Supervision, PlanSys2 / POPF & Sécurité Fail-Closed** (`usine40_supervision`) : planification PDDL (`domain_usine40.pddl`), replanification dynamique en cas de défaut, interlocks de zones, arrêt d'urgence global cascadé et surveillance collaborative **ISO/TS 15066**.
+- **L1 — Supervision, PlanSys2 / POPF & Sécurité Fail-Closed** (`usine40_supervision`, `ros2_ws/src/mfja_orchestrator`) : planification PDDL (`domain_usine40.pddl` / `salle315_domain.pddl`), superviseur L1 et pont WebSocket, replanification dynamique en cas de défaut, interlocks de zones, arrêt d'urgence global cascadé et surveillance collaborative **ISO/TS 15066**.
 - **L2 — Perception & Contrôle Qualité ZED 2** (`usine40_perception`) : flux RGB-D ZED 2 Poste A & Poste B, détection OpenCV HSV + `minAreaRect` + filtrage profondeur des bras Yaskawa, flux HUD annotés 5 Hz.
 - **L3 — Manipulation & Parité MotoROS ROS 1** (`usine40_manipulation`) : Yaskawa HC10DT (Poste A), Yaskawa HC10 (Poste B), Stäubli TX2-60L (reprise défauts), et couche de parité `/yaskawa_LEFT` & `/yaskawa_RIGHT`.
-- **L4 — Intralogistique Montrac** (`usine40_montrac`) : navettes cinématiques boucles gauche/droite + pont de transfert inter-cellules trapézoïdal.
-- **L5 — Logistique Collaborative TIAGo** (`usine40_tiago`) : navigation couloir nord Dijkstra, localisation monde sans dérive (`/usine40/world/dynamic_poses` + fallback odométrie SE(2)), postures 10-DOF et asservissement ISO/TS 15066.
+- **L4 — Intralogistique Montrac** (`usine40_montrac`) : navettes cinématiques boucles locales.
+- **L5 — Logistique Collaborative TIAGo** (`usine40_tiago`) : navigation couloir nord Dijkstra et liaison inter-blocs (Bloc A ↔ Bloc B), localisation monde sans dérive (`/usine40/world/dynamic_poses` + fallback odométrie SE(2)), postures 10-DOF et asservissement ISO/TS 15066.
 - **L6 — Bringup Modulaire & Kit de Réutilisabilité** (`usine40_bringup`, `docs/`) : launch files par lot (`lot1`..`lot8`), MVP mono-station et simulation complète.
-- **L7 — IHM Web Industrie 4.0** (`usine40_hmi`) : synoptique SVG Salle 315 temps réel, caméras ZED 2 MJPEG, jauges OEE/TRS, stepper PlanSys2, journal de traçabilité, E-Stop et toggle opérateur humain.
+- **L7 — IHM Web Industrie 4.0** (`src/` React/Vite & `usine40_hmi`) : synoptique Salle 315 temps réel, vue cellule/superviseur/architecture, caméras ZED 2 MJPEG, jauges OEE/TRS, stepper PlanSys2, journal de traçabilité, E-Stop et contrôle opérateur.
 - **L8 — Langage Naturel → PlanSys2** (`usine40_supervision`) : parsing FR/EN, ancrage état cellule, génération POPF et validation fail-closed avant approbation explicite.
 
 ---
 
 ## Démonstration vidéo complète (Gazebo 3D + ZED 2 + Supervision)
 
-- 🎬 **[docs/media/usine40_e2e_demo.mp4](docs/media/usine40_e2e_demo.mp4)** (`1280×720` H.264, `65 s`, `1.2 MB`) — enregistrement complet du cas d'usage : transport TIAGo Stock → Poste A, assemblage HC10DT, transfert Montrac + pont inter-cellules, conditionnement Poste B HC10, détection défaut ZED 2 (`NON_CONFORMING`), replanification dynamique PlanSys2/POPF, reprise de précision Stäubli TX2, re-contrôle `CONFORMING`, expédition TIAGo, test opérateur collaboratif ISO/TS 15066 et arrêt d'urgence global fail-closed.
-- Reproduire la capture vidéo : `python3 scripts/record_e2e_video.py`
+- 🎬 **[docs/media/usine40_e2e_demo.mp4](docs/media/usine40_e2e_demo.mp4)** (`1280×720` H.264, `65 s`, `1.2 MB`) — enregistrement complet du cas d'usage E2E Gazebo 3D + ZED 2 + Supervision.
+- 🎬 **[docs/images/demonstration-ihm.webm](docs/images/demonstration-ihm.webm)** — capture de l'IHM React connectée au pont WebSocket.
+- Reproduire la capture vidéo Gazebo : `python3 scripts/record_e2e_video.py`
 
 ---
 
-## Installation & Lancement rapide
+## IHM de supervision React/Vite et orchestrateur L1 (`feat/ihm-orchestrator`)
+
+![Vue Cellule de l'IHM de supervision Salle 315](docs/images/cellule-j1.png)
+
+Depuis la racine du dépôt, avec Node.js et npm disponibles :
+
+```bash
+npm ci
+npm run dev
+```
+
+Ouvrir [http://localhost:5173](http://localhost:5173) pour accéder à l'IHM Web (connectée en temps réel via WebSocket ou en mode démo locale). Sous PowerShell, utiliser `npm.cmd` si l'exécution des scripts `.ps1` est désactivée.
+Pour lancer le pont/orchestrateur Python : `python3 scripts/run_orchestrator.py` (voir [docs/guide-utilisation.md](docs/guide-utilisation.md)).
+
+---
+
+## Installation & Lancement rapide (Simulation ROS 2 Jazzy + Gazebo)
 
 ```bash
 # 1. Cloner ce dépôt
@@ -33,10 +50,10 @@ git clone -b INTERNSHIP-ALI-2026 https://github.com/aip-primeca-occitanie/mfja_3
 # 3. Compiler le workspace (ROS 2 Jazzy)
 bash scripts/build_workspace.sh
 
-# 4. Exécuter les 119 tests unitaires
+# 4. Exécuter les tests unitaires
 bash scripts/run_tests.sh
 
-# 5. Lancer la simulation complète + IHM Web (port 8080)
+# 5. Lancer la simulation complète + IHM Web
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
 ros2 launch usine40_bringup full_usine40_sim.launch.py gui:=false cpu_lightweight_cameras:=true
@@ -45,10 +62,16 @@ ros2 launch usine40_bringup full_usine40_sim.launch.py gui:=false cpu_lightweigh
 python3 scripts/run_e2e_demo.py
 ```
 
+---
+
 ## Documentation
 
-- [docs/ONBOARDING_AND_ARCHITECTURE.md](docs/ONBOARDING_AND_ARCHITECTURE.md)
-- [docs/INTERFACE_CONTRACT.md](docs/INTERFACE_CONTRACT.md)
-- [docs/SAFETY_ANALYSIS.md](docs/SAFETY_ANALYSIS.md)
-- [docs/ROS1_ROS2_BRIDGE_GUIDE.md](docs/ROS1_ROS2_BRIDGE_GUIDE.md)
-- [docs/SUBSYSTEM_GUIDES.md](docs/SUBSYSTEM_GUIDES.md)
+| Document | Contenu |
+| --- | --- |
+| [docs/ONBOARDING_AND_ARCHITECTURE.md](docs/ONBOARDING_AND_ARCHITECTURE.md) | Architecture globale ROS 2 + Gazebo (Lots L1–L8) et prise en main. |
+| [docs/INTERFACE_CONTRACT.md](docs/INTERFACE_CONTRACT.md) | Contrat d'interfaces ROS 2 (topics, services, actions). |
+| [docs/SAFETY_ANALYSIS.md](docs/SAFETY_ANALYSIS.md) | Analyse de sécurité fail-closed et ISO/TS 15066. |
+| [docs/ROS1_ROS2_BRIDGE_GUIDE.md](docs/ROS1_ROS2_BRIDGE_GUIDE.md) | Guide du pont MotoROS ROS 1 ↔ ROS 2. |
+| [docs/SUBSYSTEM_GUIDES.md](docs/SUBSYSTEM_GUIDES.md) | Guides détaillés par sous-système. |
+| [docs/guide-utilisation.md](docs/guide-utilisation.md) | Guide d'utilisation et d'essai de l'IHM React et de l'orchestrateur L1. |
+| [docs/architecture.md](docs/architecture.md) | Flux de données, contrat ROS 2 / WebSocket et architecture IHM + orchestrateur L1. |
