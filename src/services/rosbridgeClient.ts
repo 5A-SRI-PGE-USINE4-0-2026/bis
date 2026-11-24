@@ -245,7 +245,7 @@ export class RosbridgeClient {
         JSON.stringify({
           op: 'subscribe',
           topic,
-          throttle_rate: 80,
+          throttle_rate: 40,
         })
       );
     });

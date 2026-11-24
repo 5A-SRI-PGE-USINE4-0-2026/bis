@@ -18,11 +18,12 @@ tiago_logistics_node:
     joint_trajectory_topic: "/tiago1/joint_trajectory"
     joint_states_topic: "/tiago1/joint_states"
 
-    # Loop frequencies & timeouts
-    world_pose_rate_hz: 10.0
-    control_rate_hz: 20.0
+    # Loop frequencies & timeouts (30 Hz pose + 25 Hz interpolated arm trajectories)
+    world_pose_rate_hz: 30.0
+    control_rate_hz: 30.0
+    trajectory_rate_hz: 25.0
     status_publish_rate_hz: 2.0
-    arm_motion_duration_sec: 1.0
+    arm_motion_duration_sec: 1.1
     nav_timeout_sec: 180.0
     service_timeout_sec: 8.0
     require_safety_authorize: true
@@ -55,7 +56,9 @@ tiago_logistics_node:
 
     # TIAGo 10-DOF joint postures:
     # [torso_lift_joint, arm_1..arm_7, head_1_joint, head_2_joint]
+    # Note: arm_1_joint = 1.57 rad points straight forward (+X) in PAL TIAGo so
+    # reach_table <-> carry lifts/lowers smoothly in the forward sagittal plane.
     postures:
       stow: [0.08, 0.20, -1.30, -0.20, 1.90, -1.50, 1.30, 0.00, 0.00, -0.15]
-      carry: [0.24, 0.35, -0.95, -0.20, 1.85, -1.20, 0.90, 0.00, 0.00, -0.20]
-      reach_table: [0.24, 1.55, 0.25, -1.50, 0.75, -0.40, 0.35, 0.00, 0.00, -0.55]
+      carry: [0.28, 1.57, -0.35, -1.57, 1.45, 0.00, -0.30, 0.00, 0.00, -0.20]
+      reach_table: [0.15, 1.57, 0.18, -1.57, 0.70, 0.00, -0.50, 0.00, 0.00, -0.50]

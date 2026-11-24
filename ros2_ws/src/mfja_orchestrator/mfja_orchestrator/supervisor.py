@@ -398,22 +398,36 @@ class CellSupervisor:
             holder = str(data.get("holder", "")).strip().lower()
             stage = str(data.get("stage", "")).strip().upper()
 
-            if holder in ("tiago1", "tiago") or "TRANSIT_A_TO_B" in stage or "TIAGO" in stage:
+            if holder in ("tiago1", "tiago", "tiago_gripper", "tiago_arm") or (
+                "TRANSIT_A_TO_B" in stage and holder not in ("poste_a_out", "poste_b_in")
+            ):
                 self.part_location = "tiago"
-            elif holder in ("left_shuttle_1", "montrac_left", "shuttle_left", "n1") or (
-                "MONTRAC" in stage and "LEFT" in stage
-            ):
+            elif holder in (
+                "left_shuttle_1",
+                "montrac_left",
+                "shuttle_left",
+                "left_slot_1",
+                "left_slot_3",
+                "n1",
+            ) or ("MONTRAC" in stage and "LEFT" in stage):
                 self.part_location = "montrac_a"
-            elif holder in ("right_shuttle_1", "montrac_right", "shuttle_right", "n2") or (
-                "MONTRAC" in stage and ("RIGHT" in stage or "STAUBLI" in stage)
-            ):
+            elif holder in (
+                "right_shuttle_1",
+                "montrac_right",
+                "shuttle_right",
+                "right_slot_1",
+                "right_slot_3",
+                "n2",
+            ) or ("MONTRAC" in stage and "RIGHT" in stage):
                 self.part_location = "montrac_b"
-            elif holder in ("yaskawa_hc10dt_1", "poste_a", "poste_a_fixture"):
+            elif holder in ("yaskawa_hc10dt_1", "poste_a", "poste_a_ee", "poste_a_fixture", "hc10dt"):
                 self.part_location = "yaskawa_a"
                 self.yaskawa_a_gripper = "holding"
-            elif holder in ("yaskawa_hc10_1", "poste_b", "poste_b_fixture", "staubli1", "staubli"):
+            elif holder in ("yaskawa_hc10_1", "poste_b", "poste_b_ee", "poste_b_fixture", "hc10"):
                 self.part_location = "yaskawa_b"
                 self.yaskawa_b_gripper = "holding"
+            elif holder in ("staubli1", "staubli", "staubli_ee", "staubli_fixture"):
+                self.part_location = "montrac_b"
             elif holder in ("poste_b_in", "poste_b_out", "expedition") or (
                 "POSTE_B" in stage or "EXPED" in stage or "OP2" in stage
             ):
@@ -909,9 +923,9 @@ class CellSupervisor:
                     self.montrac_b_speed = 0
                 return
 
-            # Si la simulation ROS 2 `/usine40/*` pilote un lot actif, ne pas écraser ses états réels
-            sim_line = str(self.sim_kpi.get("line_state", "IDLE")).upper()
-            if self.sim_connected and sim_line in ("RUNNING", "PAUSED", "ESTOP", "FAULT"):
+            # Si la simulation ROS 2 `/usine40/*` est connectée, préserver intégralement les poses
+            # et états réels (notamment TIAGo stationné en poste_a, poste_b ou expedition entre étapes)
+            if self.sim_connected:
                 return
 
             if self.state != "RUNNING" or not (0 <= self.active_step_idx < len(self.steps)):
@@ -1115,8 +1129,8 @@ class CellSupervisor:
             self.yaskawa_a_joints = JOINTS_HANDOVER if t < 0.15 else list(JOINTS_HOME)
 
         elif action == "yaskawa_b_unload_to_table":
-            self.tiago_progress = _lerp(0.75, 0.50, t)
-            self.tiago_action = "Dépose confirmée en poste_b_in — retour couloir central"
+            self.tiago_progress = 0.75
+            self.tiago_action = "Dépose confirmée en poste_b_in — stationné au Poste B"
             if t < 0.5:
                 sub = t * 2.0
                 self.yaskawa_b_pose = "tiago_handover"
@@ -1611,7 +1625,9 @@ class CellSupervisor:
                     "station": station_b,
                     "loopProgress": round(self.montrac_b_progress, 4),
                     "speedMmS": self.montrac_b_speed,
-                    "partPresent": self.part_location == "montrac_b",
+                    "partPresent": self.part_location == "montrac_b"
+                    and str(self.sim_active_workpiece.get("holder", "")).lower()
+                    not in ("staubli1", "staubli", "staubli_ee", "staubli_fixture"),
                     "watchdogOk": True,
                     "watchdogAgeMs": self.montrac_b_watchdog_ms,
                     "hardwareInterface": hw_label_montrac,

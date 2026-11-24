@@ -2,10 +2,11 @@
 """Lot 5 — ROS 2 Jazzy TIAGo Autonomous Mobile Logistics Node.
 
 Provides the ``/usine40/tiago/transport`` action server orchestrating
-collision-free north-corridor navigation, ISO/TS 15066 speed & separation
-monitoring, arm/torso/head pick-and-place postures, and workpiece handoffs
-across Stock -> Bloc A (Poste A) -> Bloc B (Poste B) -> Expedition.
-TIAGo is the exclusive physical and logical transporter connecting Bloc A and Bloc B.
+collision-free north-corridor navigation (with zero redundant corridor_center
+or home back-and-forths), 30 Hz world-pose publishing, ISO/TS 15066 speed &
+separation monitoring, smooth multi-point interpolated 10-DOF arm/torso/head
+trajectories, and workpiece handoffs across Stock -> Bloc A (Poste A) ->
+Bloc B (Poste B) -> Expedition.
 """
 
 from __future__ import annotations
@@ -49,9 +50,11 @@ from usine40_tiago.nav_controller import (
     TIAGO_JOINT_NAMES,
     DiffDriveParams,
     MissionStep,
+    clamp_tiago_posture,
     compute_carried_workpiece_pose,
     compute_corridor_path,
     compute_diff_drive_cmd,
+    interpolate_posture_trajectory,
     odom_to_world,
     plan_transport_mission,
     quaternion_to_yaw,
@@ -69,6 +72,15 @@ def _fallback_variant_for_stage(stage: str) -> str:
     if st in {'IN_TRANSIT_EXP', 'EXPEDITED', 'SHIPPED'}:
         return 'usine40_part_ok'
     return 'usine40_part_raw'
+
+
+def _sec_to_ros_duration_fields(t_sec: float) -> tuple[int, int]:
+    sec = int(math.floor(t_sec))
+    nanosec = int(round((t_sec - sec) * 1_000_000_000))
+    if nanosec >= 1_000_000_000:
+        sec += 1
+        nanosec -= 1_000_000_000
+    return (sec, nanosec)
 
 
 class TiagoLogisticsNode(Node):
@@ -92,6 +104,7 @@ class TiagoLogisticsNode(Node):
         self._odom_received: bool = False
         self._gt_pose_received: bool = False
         self._latest_joint_positions: dict[str, float] = {}
+        self._last_commanded_posture: tuple[float, ...] = self._postures['stow']
 
         # Standalone Gazebo fallback state (active ONLY when /usine40/workpieces/manage is absent)
         self._fallback_carried_entity: str = ''
@@ -126,7 +139,7 @@ class TiagoLogisticsNode(Node):
         self._world_pose_pub = self.create_publisher(
             PoseStamped,
             '/usine40/tiago/world_pose',
-            10,
+            20,
             callback_group=self._cb_group,
         )
         self._tiago_status_pub = self.create_publisher(
@@ -147,14 +160,14 @@ class TiagoLogisticsNode(Node):
             Odometry,
             self._odom_topic,
             self._on_odom,
-            20,
+            30,
             callback_group=self._cb_group,
         )
         self._joint_states_sub = self.create_subscription(
             JointState,
             self._joint_states_topic,
             self._on_joint_states,
-            10,
+            20,
             callback_group=self._cb_group,
         )
         self._safety_sub = self.create_subscription(
@@ -168,7 +181,7 @@ class TiagoLogisticsNode(Node):
             TFMessage,
             '/usine40/world/dynamic_poses',
             self._on_dynamic_poses,
-            20,
+            30,
             callback_group=self._cb_group,
         )
 
@@ -202,7 +215,7 @@ class TiagoLogisticsNode(Node):
             callback_group=self._cb_group,
         )
 
-        # 10 Hz world pose publisher & 2 Hz station status heartbeat
+        # 30 Hz world pose publisher & 2 Hz station status heartbeat
         pose_period = 1.0 / max(1.0, self._world_pose_rate_hz)
         self._world_pose_timer = self.create_timer(
             pose_period,
@@ -218,7 +231,8 @@ class TiagoLogisticsNode(Node):
 
         self.get_logger().info(
             f'TiagoLogisticsNode ready (spawn=({self._spawn_x:.2f}, {self._spawn_y:.2f}, '
-            f'yaw={self._spawn_yaw:.3f}), waypoints={len(self._waypoints)})'
+            f'yaw={self._spawn_yaw:.3f}), world_pose_hz={self._world_pose_rate_hz:.1f}, '
+            f'waypoints={len(self._waypoints)})'
         )
 
     # ------------------------------------------------------------------
@@ -234,10 +248,11 @@ class TiagoLogisticsNode(Node):
         self.declare_parameter('joint_trajectory_topic', '/tiago1/joint_trajectory')
         self.declare_parameter('joint_states_topic', '/tiago1/joint_states')
 
-        self.declare_parameter('world_pose_rate_hz', 10.0)
-        self.declare_parameter('control_rate_hz', 20.0)
+        self.declare_parameter('world_pose_rate_hz', 30.0)
+        self.declare_parameter('control_rate_hz', 30.0)
+        self.declare_parameter('trajectory_rate_hz', 25.0)
         self.declare_parameter('status_publish_rate_hz', 2.0)
-        self.declare_parameter('arm_motion_duration_sec', 2.2)
+        self.declare_parameter('arm_motion_duration_sec', 1.1)
         self.declare_parameter('nav_timeout_sec', 60.0)
         self.declare_parameter('service_timeout_sec', 5.0)
         self.declare_parameter('require_safety_authorize', True)
@@ -289,6 +304,7 @@ class TiagoLogisticsNode(Node):
 
         self._world_pose_rate_hz = float(self.get_parameter('world_pose_rate_hz').value)
         self._control_rate_hz = float(self.get_parameter('control_rate_hz').value)
+        self._trajectory_rate_hz = float(self.get_parameter('trajectory_rate_hz').value)
         self._status_publish_rate_hz = float(
             self.get_parameter('status_publish_rate_hz').value
         )
@@ -371,6 +387,13 @@ class TiagoLogisticsNode(Node):
         with self._state_lock:
             for jname, jpos in zip(msg.name, msg.position):
                 self._latest_joint_positions[jname] = float(jpos)
+
+    def _resolve_current_posture(self) -> tuple[float, ...]:
+        with self._state_lock:
+            if all(jname in self._latest_joint_positions for jname in TIAGO_JOINT_NAMES):
+                raw = [self._latest_joint_positions[jname] for jname in TIAGO_JOINT_NAMES]
+                return clamp_tiago_posture(raw)
+            return self._last_commanded_posture
 
     def _on_safety_status(self, msg: SafetyStatus) -> None:
         must_zero_vel = False
@@ -610,27 +633,37 @@ class TiagoLogisticsNode(Node):
         goal_handle: Any,
         duration_sec: float | None = None,
     ) -> tuple[bool, str]:
-        """Publish a validated 10-DOF posture to SmoothJointTrajectoryController."""
+        """Publish a smooth minimum-jerk multi-point 10-DOF posture trajectory."""
         target = self._postures[posture_name]
-        dur = float(duration_sec if duration_sec is not None else self._arm_motion_duration_sec)
-        dur = max(0.2, dur)
+        q_start = self._resolve_current_posture()
+        nominal_dur = float(
+            duration_sec if duration_sec is not None else self._arm_motion_duration_sec
+        )
+        nominal_dur = max(0.2, nominal_dur)
+
+        max_delta = max(abs(b - a) for a, b in zip(q_start, target, strict=True))
+        dur = min(nominal_dur, 0.20) if max_delta <= 0.02 else nominal_dur
 
         ok_clear, msg_clear = self._wait_for_human_safety_clear(goal_handle, progress)
         if not ok_clear:
             return (False, msg_clear)
 
+        samples = interpolate_posture_trajectory(
+            q_start,
+            target,
+            dur,
+            rate_hz=self._trajectory_rate_hz,
+        )
         traj = JointTrajectory()
         traj.joint_names = list(TIAGO_JOINT_NAMES)
-        pt = JointTrajectoryPoint()
-        pt.positions = list(target)
-        sec = int(math.floor(dur))
-        nanosec = int(round((dur - sec) * 1_000_000_000))
-        if nanosec >= 1_000_000_000:
-            sec += 1
-            nanosec -= 1_000_000_000
-        pt.time_from_start.sec = sec
-        pt.time_from_start.nanosec = nanosec
-        traj.points = [pt]
+        for sample in samples:
+            pt = JointTrajectoryPoint()
+            pt.positions = list(sample.positions)
+            pt.velocities = list(sample.velocities)
+            sec, nanosec = _sec_to_ros_duration_fields(sample.time_from_start_sec)
+            pt.time_from_start.sec = sec
+            pt.time_from_start.nanosec = nanosec
+            traj.points.append(pt)
 
         self._publish_zero_cmd_vel()
         self._publish_feedback(goal_handle, phase, progress)
@@ -640,9 +673,11 @@ class TiagoLogisticsNode(Node):
             detail=f'TIAGo arm posture -> {posture_name} ({phase})',
         )
         self._joint_traj_pub.publish(traj)
+        with self._state_lock:
+            self._last_commanded_posture = target
 
         active_elapsed = 0.0
-        step_dt = 0.05
+        step_dt = 0.04
         while active_elapsed < dur:
             if self._is_estop_active():
                 self._publish_zero_cmd_vel()
@@ -702,7 +737,7 @@ class TiagoLogisticsNode(Node):
         progress_end: float,
         goal_handle: Any,
     ) -> tuple[bool, str]:
-        """Navigate safely along the north corridor graph to ``goal_wp`` at 20 Hz."""
+        """Navigate safely along the north corridor graph to ``goal_wp`` at 30 Hz."""
         resolved_goal = resolve_waypoint_name(goal_wp, self._waypoints)
         wx, wy, _ = self._get_world_pose()
         path = compute_corridor_path((wx, wy), resolved_goal, self._waypoints)

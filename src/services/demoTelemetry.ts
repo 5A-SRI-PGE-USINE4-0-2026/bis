@@ -793,7 +793,7 @@ export function buildDemoSnapshot(
       activeStepIdx = 3;
       const t = (phase - 0.72) / 0.28;
       partLocation = t < 0.65 ? 'yaskawa_b' : 'table_b';
-      tiagoProgress = lerp(0.75, 0.50, t);
+      tiagoProgress = 0.75;
       yaskawaBPose = t < 0.5 ? 'tiago_handover' : 'table';
       yaskawaBJoints = interpolateJoints(JOINTS_HANDOVER, JOINTS_TABLE, t);
     }

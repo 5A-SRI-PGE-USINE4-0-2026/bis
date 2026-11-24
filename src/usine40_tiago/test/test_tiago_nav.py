@@ -1,4 +1,4 @@
-"""Unit tests for usine40_tiago SE(2) odometry, Bloc A -> Bloc B routing, diff-drive, and ISO/TS 15066."""
+"""Unit tests for usine40_tiago SE(2) odometry, Bloc A -> Bloc B routing, smooth postures, and ISO/TS 15066."""
 
 import ast
 from pathlib import Path
@@ -25,6 +25,7 @@ from usine40_tiago.nav_controller import (
     compute_carried_workpiece_pose,
     compute_corridor_path,
     compute_diff_drive_cmd,
+    interpolate_posture_trajectory,
     odom_to_world,
     plan_transport_mission,
     quaternion_to_yaw,
@@ -41,8 +42,8 @@ def _simulate_diff_drive(
     target: tuple[float, float, float],
     *,
     speed_scale: float = 1.0,
-    dt: float = 0.05,
-    max_steps: int = 1200,
+    dt: float = 1.0 / 30.0,
+    max_steps: int = 1800,
     params: DiffDriveParams | None = None,
 ) -> tuple[float, float, float, bool, int]:
     """Run a 2D unicycle integration loop using ``compute_diff_drive_cmd``."""
@@ -93,7 +94,6 @@ class TestOdomSE2AndWorkpiecePose:
             assert quaternion_to_yaw(*q) == pytest.approx(yaw, abs=1e-6)
 
     def test_carried_workpiece_gazebo_pose_tracks_tiago_heading(self) -> None:
-        # Facing west (yaw = pi) in corridor_center -> part sits 0.38 m west of TIAGo base
         px, py, pz, pyaw = compute_carried_workpiece_pose(
             -12.80, -1.55, 0.0, math.pi, DEFAULT_CARRY_OFFSET
         )
@@ -103,7 +103,7 @@ class TestOdomSE2AndWorkpiecePose:
         assert abs(wrap_angle(pyaw - math.pi)) < 1e-5
 
 
-class TestCorridorPlannerAndBlocAToBlocBMission:
+class TestCorridorPlannerAndZeroRedundantBackAndForths:
     def test_all_default_waypoints_in_north_corridor_bounds(self) -> None:
         for name, (wx, wy, _yaw) in DEFAULT_WAYPOINTS.items():
             assert -17.92 <= wx <= -7.52, f'{name} X={wx} outside Room 315'
@@ -140,9 +140,18 @@ class TestCorridorPlannerAndBlocAToBlocBMission:
         assert path_mid[0] in ('corridor_center', 'corridor_east')
         assert path_mid[-1] == 'expedition'
 
-    def test_same_start_and_goal_returns_goal(self) -> None:
+    def test_same_start_and_goal_returns_goal_immediately(self) -> None:
         assert compute_corridor_path('home', 'home', DEFAULT_WAYPOINTS) == ['home']
         assert compute_corridor_path('poste_a', 'poste_a_out', DEFAULT_WAYPOINTS) == ['poste_a_out']
+
+        # Already parked at poste_a or poste_b -> zero-velocity immediate convergence
+        ax, ay, ayaw = DEFAULT_WAYPOINTS['poste_a']
+        assert compute_corridor_path((ax, ay), 'poste_a', DEFAULT_WAYPOINTS) == ['poste_a']
+        assert compute_diff_drive_cmd(ax, ay, ayaw, ax, ay, ayaw) == (0.0, 0.0, True)
+
+        bx, by, byaw = DEFAULT_WAYPOINTS['poste_b']
+        assert compute_corridor_path((bx, by), 'poste_b', DEFAULT_WAYPOINTS) == ['poste_b']
+        assert compute_diff_drive_cmd(bx, by, byaw, bx, by, byaw) == (0.0, 0.0, True)
 
     def test_unknown_waypoint_raises(self) -> None:
         with pytest.raises(ValueError, match='Unknown goal waypoint'):
@@ -150,7 +159,7 @@ class TestCorridorPlannerAndBlocAToBlocBMission:
         with pytest.raises(ValueError, match='Unknown waypoint'):
             resolve_waypoint_name('nonexistent', DEFAULT_WAYPOINTS)
 
-    def test_pick_poste_a_deliver_poste_b_mission_sequence_and_attachments(self) -> None:
+    def test_missions_finish_stowed_at_destination_with_zero_back_and_forth(self) -> None:
         assert 'PICK_POSTE_A_DELIVER_POSTE_B' in VALID_MISSIONS
         for alias in (
             'pick_poste_a_deliver_poste_b',
@@ -160,9 +169,24 @@ class TestCorridorPlannerAndBlocAToBlocBMission:
         ):
             assert validate_mission(alias) == 'PICK_POSTE_A_DELIVER_POSTE_B'
 
-        steps = plan_transport_mission('PICK_POSTE_A_DELIVER_POSTE_B')
-        kinds_targets = [(s.kind, s.target, s.stage) for s in steps]
-        assert kinds_targets == [
+        # 1) Stock -> Poste A finishes stowed at poste_a (NO corridor_center retreat!)
+        steps_s_to_a = plan_transport_mission('PICK_STOCK_DELIVER_POSTE_A')
+        assert [(s.kind, s.target, s.stage) for s in steps_s_to_a] == [
+            ('posture', 'stow', ''),
+            ('navigate', 'stock', ''),
+            ('posture', 'reach_table', ''),
+            ('attach', 'tiago1', 'IN_TRANSIT_A'),
+            ('posture', 'carry', ''),
+            ('navigate', 'poste_a', ''),
+            ('posture', 'reach_table', ''),
+            ('attach', 'poste_a_in', 'AT_POSTE_A'),
+            ('posture', 'stow', ''),
+        ]
+        assert [s.target for s in steps_s_to_a if s.kind == 'navigate'] == ['stock', 'poste_a']
+
+        # 2) Poste A -> Poste B finishes stowed at poste_b (NO corridor_center retreat!)
+        steps_a_to_b = plan_transport_mission('PICK_POSTE_A_DELIVER_POSTE_B')
+        assert [(s.kind, s.target, s.stage) for s in steps_a_to_b] == [
             ('posture', 'stow', ''),
             ('navigate', 'poste_a', ''),
             ('posture', 'reach_table', ''),
@@ -172,8 +196,34 @@ class TestCorridorPlannerAndBlocAToBlocBMission:
             ('posture', 'reach_table', ''),
             ('attach', 'poste_b_in', 'POSTE_B_IN'),
             ('posture', 'stow', ''),
-            ('navigate', 'corridor_center', ''),
         ]
+        assert [s.target for s in steps_a_to_b if s.kind == 'navigate'] == ['poste_a', 'poste_b']
+
+        # 3) Poste B -> Expedition finishes stowed at expedition (NO trailing home trip!)
+        steps_b_to_exp = plan_transport_mission('PICK_POSTE_B_DELIVER_EXPEDITION')
+        assert [(s.kind, s.target, s.stage) for s in steps_b_to_exp] == [
+            ('posture', 'stow', ''),
+            ('navigate', 'poste_b', ''),
+            ('posture', 'reach_table', ''),
+            ('attach', 'tiago1', 'IN_TRANSIT_EXP'),
+            ('posture', 'carry', ''),
+            ('navigate', 'expedition', ''),
+            ('posture', 'reach_table', ''),
+            ('attach', 'world_expedition', 'EXPEDITED'),
+            ('posture', 'stow', ''),
+        ]
+        assert [s.target for s in steps_b_to_exp if s.kind == 'navigate'] == [
+            'poste_b',
+            'expedition',
+        ]
+
+        # 4) Explicit GO_HOME remains intact
+        steps_home = plan_transport_mission('GO_HOME')
+        assert [(s.kind, s.target) for s in steps_home] == [
+            ('posture', 'stow'),
+            ('navigate', 'home'),
+        ]
+
         assert DEFAULT_HANDOFF_ANCHORS['poste_a_out'][:3] == pytest.approx((-10.45, -2.55, 0.66))
         assert DEFAULT_HANDOFF_ANCHORS['poste_b_in'][:3] == pytest.approx((-15.10, -2.55, 0.66))
 
@@ -194,19 +244,19 @@ class TestDiffDriveAndSafetyScaling:
         path = compute_corridor_path('poste_a', 'poste_b', DEFAULT_WAYPOINTS)
         assert path == ['corridor_center', 'poste_b']
 
+        dt = 1.0 / 30.0
         for idx, wp_name in enumerate(path):
             tx, ty, tyaw = DEFAULT_WAYPOINTS[wp_name]
             is_last = idx == len(path) - 1
-            for _ in range(900):
+            for _ in range(1400):
                 v_lin, v_ang, reached = compute_diff_drive_cmd(
                     x, y, yaw, tx, ty, tyaw, 1.0, params, align_final_yaw=is_last
                 )
                 if reached:
                     break
-                x += v_lin * math.cos(yaw) * 0.05
-                y += v_lin * math.sin(yaw) * 0.05
-                yaw = wrap_angle(yaw + v_ang * 0.05)
-                # Stay strictly inside open north corridor clear of tables & carters (Y <= -2.33)
+                x += v_lin * math.cos(yaw) * dt
+                y += v_lin * math.sin(yaw) * dt
+                yaw = wrap_angle(yaw + v_ang * dt)
                 assert -1.95 <= y <= -1.10
             assert reached, f'Did not reach waypoint {wp_name}'
 
@@ -246,13 +296,38 @@ class TestDiffDriveAndSafetyScaling:
         assert not reached
 
 
-class TestPosturesAndConfig:
-    def test_all_default_postures_strictly_within_sdf_limits(self) -> None:
+class TestPosturesTrajectoryInterpolationAndConfig:
+    def test_all_default_postures_strictly_within_sdf_limits_and_forward_aligned(self) -> None:
         assert len(TIAGO_JOINT_NAMES) == 10
         assert len(TIAGO_JOINT_LIMITS) == 10
         for name, posture in DEFAULT_POSTURES.items():
             validated = validate_tiago_posture(posture)
             assert len(validated) == 10, f'{name} must have 10 joints'
+
+        # reach_table <-> carry stay aligned in TIAGo's forward +X plane (arm_1=1.57, arm_3=-1.57)
+        # while carry lifts torso_lift_joint cleanly above reach_table.
+        assert DEFAULT_POSTURES['reach_table'][1] == pytest.approx(1.57)
+        assert DEFAULT_POSTURES['carry'][1] == pytest.approx(1.57)
+        assert DEFAULT_POSTURES['carry'][0] > DEFAULT_POSTURES['reach_table'][0] + 0.10
+
+    def test_multi_point_minimum_jerk_posture_interpolation(self) -> None:
+        transitions = (
+            (DEFAULT_POSTURES['stow'], DEFAULT_POSTURES['reach_table'], 1.2),
+            (DEFAULT_POSTURES['reach_table'], DEFAULT_POSTURES['carry'], 1.0),
+            (DEFAULT_POSTURES['carry'], DEFAULT_POSTURES['reach_table'], 1.2),
+            (DEFAULT_POSTURES['reach_table'], DEFAULT_POSTURES['stow'], 1.0),
+        )
+        for q_start, q_end, dur in transitions:
+            pts = interpolate_posture_trajectory(q_start, q_end, dur, rate_hz=25.0)
+            assert len(pts) >= 25
+            prev_t = 0.0
+            for pt in pts:
+                assert pt.time_from_start_sec > prev_t
+                prev_t = pt.time_from_start_sec
+                validate_tiago_posture(pt.positions)
+            assert pts[-1].time_from_start_sec == pytest.approx(dur)
+            assert pts[-1].positions == pytest.approx(q_end)
+            assert pts[-1].velocities == pytest.approx((0.0,) * 10)
 
     def test_posture_validator_rejects_out_of_bounds_joint(self) -> None:
         bad = list(DEFAULT_POSTURES['stow'])
@@ -266,7 +341,7 @@ class TestPosturesAndConfig:
         with pytest.raises(ValueError, match='Unsupported TIAGo mission'):
             validate_mission('FLY_TO_MARS')
 
-    def test_tiago_waypoints_yaml_matches_contract_and_limits(self) -> None:
+    def test_tiago_waypoints_yaml_matches_30hz_contract_and_limits(self) -> None:
         yaml_path = (
             Path(__file__).resolve().parents[1] / 'config' / 'tiago_waypoints.yaml'
         )
@@ -285,6 +360,9 @@ class TestPosturesAndConfig:
             postures = flat
 
         assert params['spawn_pose'] == pytest.approx([-12.80, -1.20, 0.0, -1.5708])
+        assert params['world_pose_rate_hz'] == pytest.approx(30.0)
+        assert params['control_rate_hz'] == pytest.approx(30.0)
+        assert params['trajectory_rate_hz'] == pytest.approx(25.0)
         assert ctrl['max_linear_vel'] == pytest.approx(0.45)
         assert ctrl['max_angular_vel'] == pytest.approx(0.90)
         assert ctrl['pos_tol'] == pytest.approx(0.08)
@@ -297,6 +375,7 @@ class TestPosturesAndConfig:
 
         for name in ('stow', 'carry', 'reach_table'):
             validate_tiago_posture(postures[name])
+            assert tuple(postures[name]) == pytest.approx(DEFAULT_POSTURES[name])
 
 
 def _parse_simple_yaml_scalars(text: str) -> dict[str, object]:

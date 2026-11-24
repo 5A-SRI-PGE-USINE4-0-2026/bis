@@ -26,7 +26,8 @@ cell_safety_supervisor_node:
 workpiece_twin_manager_node:
   ros__parameters:
     world_name: usine40_room315
-    update_rate_hz: 10.0
+    update_rate_hz: 30.0
+    handoff_blend_sec: 0.26
     hidden_z: -5.0
     defect_yaw_offset_rad: 0.45
     tiago_carry_offset: [0.38, 0.0, 0.88]
@@ -68,8 +69,8 @@ production_orchestrator_node:
     popf_timeout_sec: 8.0
     tiago_a_to_b_mission: "PICK_POSTE_A_DELIVER_POSTE_B"
     montrac_speed_mps: 0.85
-    manipulation_speed_scale: 2.0
-    camera_settle_sec: 2.5
+    manipulation_speed_scale: 1.45
+    camera_settle_sec: 2.0
     action_server_wait_timeout_sec: 15.0
     action_goal_timeout_sec: 360.0
     service_call_timeout_sec: 15.0

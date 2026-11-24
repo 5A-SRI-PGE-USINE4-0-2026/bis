@@ -38,7 +38,7 @@
   gz_type_name: "gz.msgs.CameraInfo"
   direction: GZ_TO_ROS
 
-- ros_topic_name: "/usine40/world/dynamic_poses"
+- ros_topic_name: "/usine40/world/raw_dynamic_poses"
   gz_topic_name: "/world/usine40_room315/dynamic_pose/info"
   ros_type_name: "tf2_msgs/msg/TFMessage"
   gz_type_name: "gz.msgs.Pose_V"

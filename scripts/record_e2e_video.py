@@ -28,11 +28,13 @@ import cv2
 import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped
+from rclpy.action import ActionClient
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from ros_gz_interfaces.msg import Entity
 from ros_gz_interfaces.srv import SetEntityPose, SpawnEntity
 from sensor_msgs.msg import Image
+from usine40_interfaces.action import TiagoTransport
 from usine40_interfaces.msg import CellKpi, SafetyStatus, StationStatus, WorkpieceState
 
 
@@ -52,7 +54,7 @@ def _build_overview_sdf(
     hfov: float = 1.62,
     width: int = 934,
     height: int = 568,
-    update_rate: int = 4,
+    update_rate: int = 14,
 ) -> str:
     x, y, z, roll, pitch, yaw = pose_vals
     return f"""<?xml version="1.0"?>
@@ -123,6 +125,7 @@ class VideoRecorderNode(Node):
 
         self.spawn_cli = self.create_client(SpawnEntity, '/world/usine40_room315/create')
         self.set_pose_cli = self.create_client(SetEntityPose, '/world/usine40_room315/set_pose')
+        self.tiago_cli = ActionClient(self, TiagoTransport, '/usine40/tiago/transport')
         self.create_subscription(Image, '/usine40/overview_cam/image_raw', self._on_overview, 5)
         self.create_subscription(
             Image, '/usine40/perception/poste_a/annotated_image', self._on_zed_a, 5
@@ -175,6 +178,14 @@ class VideoRecorderNode(Node):
     def _on_tiago_pose(self, msg: PoseStamped) -> None:
         with self._lock:
             self.tiago_xy = (float(msg.pose.position.x), float(msg.pose.position.y))
+
+    def send_tiago_home_async(self) -> None:
+        if not self.tiago_cli.wait_for_server(timeout_sec=3.0):
+            return
+        goal = TiagoTransport.Goal()
+        goal.mission = 'GO_HOME'
+        goal.waypoint_name = 'home'
+        self.tiago_cli.send_goal_async(goal)
 
     def snapshot_state(self) -> tuple[
         np.ndarray | None,
@@ -582,13 +593,13 @@ def _run_storyboard(
                 or 'corridor' in step_low
             ):
                 banner = 'PHASE 2/5 : PIECE #1 - TRANSFERT TIAGO EXCLUSIF BLOC A -> BLOC B'
-                period = 0.24
+                period = 0.14
             elif 'zed' in step_low or 'qc' in step_low or 'inspect' in step_low:
                 banner = 'PHASE 2/5 : PIECE #1 - CONTROLE QUALITE ZED 2 [CONFORME OK]'
-                period = 0.22
+                period = 0.14
             else:
                 banner = 'PHASE 2/5 : PIECE #1 NOMINALE - STOCK -> POSTE A -> TIAGO -> POSTE B -> EXP'
-                period = 0.42
+                period = 0.17
         else:
             if (
                 qual_up in ('DEFECTIVE', 'NON_CONFORMING')
@@ -600,16 +611,16 @@ def _run_storyboard(
                 or 'slot_3' in step_low
             ):
                 banner = 'PHASE 3/5 : PIECE #2 ZED 2 [NOK] -> RAIL ZONE B -> REPRISE STAUBLI TX2'
-                period = 0.24
+                period = 0.14
             elif (
                 ('tiago' in holder_low and stage_up == 'OP1_DONE')
                 or 'poste a -> poste b' in step_low
             ):
                 banner = 'PHASE 3/5 : PIECE #2 - TRANSFERT TIAGO EXCLUSIF BLOC A -> BLOC B'
-                period = 0.26
+                period = 0.15
             else:
                 banner = 'PHASE 3/5 : PIECE #2 - RE-CONTROLE ZED 2 [OK] & EXPEDITION (2/2)'
-                period = 0.40
+                period = 0.17
 
         ihm_bgr = _grab_playwright_bgr(page)
         write_frame(ihm_bgr, banner, time.monotonic() - t0)
@@ -618,48 +629,56 @@ def _run_storyboard(
         if rem > 0.005:
             time.sleep(rem)
 
-    capture_for(1.8, 0.085, 'PHASE 3/5 : LOT 2/2 TERMINE AVEC SUCCES (1 REPRISE STAUBLI TX2)')
+    capture_for(1.4, 0.080, 'PHASE 3/5 : LOT 2/2 TERMINE AVEC SUCCES (1 REPRISE STAUBLI TX2)')
 
     # ------------------------------------------------------------------
     # PHASE 4: Safety - ISO/TS 15066 Operator Zone + Global E-Stop Latch & Reset
     # ------------------------------------------------------------------
     print('[REC] Phase 4/5: Demonstrating ISO/TS 15066 human zone & Global E-Stop...', flush=True)
+    # Command TIAGo GO_HOME from Expedition to central collaborative box before human zone test
+    node.send_tiago_home_async()
+    capture_until(
+        lambda: node.tiago_xy is not None and abs(node.tiago_xy[0] - (-12.80)) < 0.85,
+        timeout_sec=14.0,
+        sample_period=0.16,
+        banner='PHASE 4/5 : RETOUR TIAGO EN ZONE COLLABORATIVE CENTRALE (ISO/TS 15066)',
+    )
     page.locator('[data-testid="btn-human-toggle"]').click()
     capture_until(
         lambda: node.safety is not None and node.safety.human_in_collab_zone,
         timeout_sec=3.0,
-        sample_period=0.085,
+        sample_period=0.080,
         banner='PHASE 4/5 : SECURITE ISO/TS 15066 - OPERATEUR EN ZONE COLLABORATIVE',
     )
-    capture_for(3.0, 0.085, 'PHASE 4/5 : SECURITE ISO/TS 15066 - BRIDAGE VITESSE TIAGO & ALERTE IHM')
+    capture_for(2.8, 0.080, 'PHASE 4/5 : SECURITE ISO/TS 15066 - BRIDAGE VITESSE TIAGO & ALERTE IHM')
 
     page.locator('[data-testid="btn-human-toggle"]').click()
-    capture_for(1.6, 0.085, 'PHASE 4/5 : ZONE COLLABORATIVE DEGAGEE - VITESSE NOMINALE 100%')
+    capture_for(1.4, 0.080, 'PHASE 4/5 : ZONE COLLABORATIVE DEGAGEE - VITESSE NOMINALE 100%')
 
     page.locator('[data-testid="btn-estop-toggle"]').click()
     capture_until(
         lambda: node.safety is not None and node.safety.estop_active,
         timeout_sec=3.0,
-        sample_period=0.085,
+        sample_period=0.080,
         banner='PHASE 4/5 : ARRET D URGENCE GLOBAL (E-STOP VERROUILLE IHM + SIM)',
     )
-    capture_for(3.0, 0.085, 'PHASE 4/5 : ARRET D URGENCE GLOBAL (E-STOP VERROUILLE IHM + SIM)')
+    capture_for(2.8, 0.080, 'PHASE 4/5 : ARRET D URGENCE GLOBAL (E-STOP VERROUILLE IHM + SIM)')
 
     page.locator('[data-testid="btn-estop-toggle"]').click()
     capture_until(
         lambda: node.safety is not None and not node.safety.estop_active,
         timeout_sec=3.0,
-        sample_period=0.085,
+        sample_period=0.080,
         banner='PHASE 4/5 : DEVERROUILLAGE E-STOP & REPRISE SECURITE CELLULE',
     )
-    capture_for(1.6, 0.085, 'PHASE 4/5 : CELLULE OPERATIONNELLE (CELL SAFE)')
+    capture_for(1.4, 0.080, 'PHASE 4/5 : CELLULE OPERATIONNELLE (CELL SAFE)')
 
     # ------------------------------------------------------------------
     # PHASE 5: Finale - Superviseur & L8 View (OEE/TRS, 2/2 Parts, 1 Rework, Traceability)
     # ------------------------------------------------------------------
     print('[REC] Phase 5/5: Switching to Superviseur & L8 KPIs finale...', flush=True)
     page.locator('[data-testid="tab-supervisor"]').click()
-    capture_for(4.8, 0.085, 'PHASE 5/5 : BILAN SUPERVISEUR - 2/2 PIECES, 1 REPRISE TX2 & OEE/TRS')
+    capture_for(4.5, 0.080, 'PHASE 5/5 : BILAN SUPERVISEUR - 2/2 PIECES, 1 REPRISE TX2 & OEE/TRS')
 
 
 def main() -> int:
@@ -678,7 +697,7 @@ def main() -> int:
         help='Overview camera pose "x y z roll pitch yaw" in world frame.',
     )
     parser.add_argument('--cam-hfov', type=float, default=1.62)
-    parser.add_argument('--fps', type=int, default=16)
+    parser.add_argument('--fps', type=int, default=18)
     parser.add_argument(
         '--passive',
         action='store_true',
@@ -839,10 +858,53 @@ def main() -> int:
         if rclpy.ok():
             rclpy.shutdown()
 
+    raw_dur = frames / float(args.fps)
+    out_fps = args.fps
+    if not args.passive and os.path.exists(args.output) and (raw_dur > 98.0 or args.fps != 20):
+        target_dur = 90.0 if raw_dur > 98.0 else raw_dur
+        pts_scale = min(1.0, target_dur / max(1.0, raw_dur))
+        tmp_raw = args.output + '.raw.mp4'
+        os.replace(args.output, tmp_raw)
+        print(
+            f'[REC] Normalizing {frames} raw frames ({raw_dur:.1f}s @ {args.fps}fps) -> '
+            f'{raw_dur * pts_scale:.1f}s @ 20fps H.264...',
+            flush=True,
+        )
+        subprocess.run(
+            [
+                'ffmpeg',
+                '-y',
+                '-i',
+                tmp_raw,
+                '-filter:v',
+                f'setpts={pts_scale:.5f}*PTS,fps=20',
+                '-c:v',
+                'libx264',
+                '-preset',
+                'medium',
+                '-crf',
+                '20',
+                '-pix_fmt',
+                'yuv420p',
+                '-movflags',
+                '+faststart',
+                args.output,
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if os.path.exists(tmp_raw):
+            os.remove(tmp_raw)
+        out_fps = 20
+        vid_dur = raw_dur * pts_scale
+        frames = int(round(vid_dur * out_fps))
+    else:
+        vid_dur = raw_dur
+
     size_mb = os.path.getsize(args.output) / (1024 * 1024) if os.path.exists(args.output) else 0.0
-    vid_dur = frames / float(args.fps)
     print(
-        f'[REC] Saved {frames} frames ({vid_dur:.1f}s @ {args.fps}fps) '
+        f'[REC] Saved {frames} frames ({vid_dur:.1f}s @ {out_fps}fps) '
         f'to {args.output} ({size_mb:.2f} MB)',
         flush=True,
     )

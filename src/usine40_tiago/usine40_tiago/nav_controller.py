@@ -1,9 +1,10 @@
 """Pure-Python navigation, SE(2) odometry transform, corridor planner, and mission planner for TIAGo.
 
 Zero ROS 2 runtime dependencies so SE(2) transforms, collision-free north-corridor
-routing (including exclusive Bloc A -> Bloc B inter-bloc transport), differential-drive
-convergence, ISO/TS 15066 speed scaling, carried workpiece Gazebo poses, and TIAGo
-joint-limit safety checks can be unit-tested offline with pytest.
+routing (including exclusive Bloc A -> Bloc B inter-bloc transport with zero wasted
+back-and-forth detours), differential-drive convergence, ISO/TS 15066 speed scaling,
+minimum-jerk 10-DOF arm trajectory interpolation, carried workpiece Gazebo poses, and
+TIAGo joint-limit safety checks can be unit-tested offline with pytest.
 """
 
 from __future__ import annotations
@@ -48,15 +49,15 @@ WAYPOINT_ALIASES: dict[str, str] = {
 # Strictly in the collision-free north logistics corridor Y in [-1.95, -1.10].
 DEFAULT_WAYPOINTS: dict[str, tuple[float, float, float]] = {
     'home': (-12.80, -1.20, -1.5708),
-    'corridor_east': (-9.50, -1.45, 0.0),
-    'stock': (-9.00, -1.55, 1.5708),
+    'corridor_east': (-9.50, -1.65, 0.0),
+    'stock': (-9.00, -1.75, 1.5708),
     'poste_a': (-10.45, -1.85, -1.5708),
     'poste_a_out': (-10.45, -1.85, -1.5708),
-    'corridor_center': (-12.80, -1.45, 3.1416),
+    'corridor_center': (-12.80, -1.55, 3.1416),
     'poste_b': (-15.10, -1.85, -1.5708),
     'poste_b_in': (-15.10, -1.85, -1.5708),
-    'corridor_west': (-16.10, -1.45, 3.1416),
-    'expedition': (-16.60, -1.55, 1.5708),
+    'corridor_west': (-16.10, -1.65, 3.1416),
+    'expedition': (-16.60, -1.75, 1.5708),
 }
 
 # World (x, y, z, yaw) anchors for direct Gazebo SetEntityPose fallback when twin node is offline.
@@ -128,26 +129,27 @@ TIAGO_JOINT_LIMITS: tuple[tuple[float, float], ...] = (
     (-1.0471975512, 0.7853981634),
 )
 
+# Forward-aligned reach_table (z ~ 0.66-0.76 m table handoff) and carry (torso lifted +13 cm,
+# elbow retracted in the same arm_1 = 1.57 rad forward plane) for smooth pick/lift/place.
 DEFAULT_POSTURES: dict[str, tuple[float, ...]] = {
     'stow': (0.08, 0.20, -1.30, -0.20, 1.90, -1.50, 1.30, 0.00, 0.00, -0.15),
-    'carry': (0.18, 1.35, -0.45, -1.20, 1.65, -0.60, 0.50, 0.00, 0.00, -0.25),
-    'reach_table': (0.24, 1.55, 0.25, -1.50, 0.75, -0.40, 0.35, 0.00, 0.00, -0.55),
+    'carry': (0.28, 1.57, -0.35, -1.57, 1.45, 0.00, -0.30, 0.00, 0.00, -0.20),
+    'reach_table': (0.15, 1.57, 0.18, -1.57, 0.70, 0.00, -0.50, 0.00, 0.00, -0.50),
 }
 
 
 @dataclass(frozen=True)
-class MissionStep:
-    """Single atomic step in a TIAGo mobile manipulation & transport mission.
+class PostureTrajectoryPoint:
+    """Single interpolated 10-DOF sample for TIAGo SmoothJointTrajectoryController."""
 
-    Attributes:
-        kind: One of ``'posture'``, ``'navigate'``, or ``'attach'``.
-        target: Posture name, waypoint name, or workpiece holder ID.
-        phase: Feedback phase label.
-        progress_start: Start progress in ``[0.0, 1.0]``.
-        progress_end: End progress in ``[0.0, 1.0]``.
-        stage: Workpiece lifecycle stage (for ``kind == 'attach'``).
-        duration_sec: Optional override duration for ``kind == 'posture'``.
-    """
+    time_from_start_sec: float
+    positions: tuple[float, ...]
+    velocities: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class MissionStep:
+    """Single atomic step in a TIAGo mobile manipulation & transport mission."""
 
     kind: str
     target: str
@@ -363,7 +365,7 @@ def compute_corridor_path(
             raise ValueError('Coordinate start_wp must have at least (x, y).')
         sx, sy = float(start_wp[0]), float(start_wp[1])
         gx, gy = float(waypoints[goal_name][0]), float(waypoints[goal_name][1])
-        if math.hypot(sx - gx, gy - sy) <= 0.30:
+        if math.hypot(sx - gx, sy - gy) <= 0.30:
             return [goal_name]
         nearest_name, nearest_dist = find_nearest_waypoint(sx, sy, waypoints)
         if nearest_dist <= 0.30:
@@ -382,7 +384,6 @@ def compute_corridor_path(
     if start_name == goal_name:
         return [goal_name]
 
-    # Co-located waypoint aliases (e.g., poste_a and poste_a_out) need no spine detour.
     sx0, sy0 = float(waypoints[start_name][0]), float(waypoints[start_name][1])
     gx0, gy0 = float(waypoints[goal_name][0]), float(waypoints[goal_name][1])
     if math.hypot(gx0 - sx0, gy0 - sy0) <= 1e-4:
@@ -486,6 +487,24 @@ def compute_diff_drive_cmd(
     return (v_lin_raw * scale, v_ang_raw * scale, False)
 
 
+def clamp_tiago_posture(positions: Sequence[float]) -> tuple[float, ...]:
+    """Clamp a 10-DOF TIAGo joint vector into exact SDF joint limits."""
+    expected = len(TIAGO_JOINT_NAMES)
+    if len(positions) != expected:
+        raise ValueError(
+            f'TIAGo posture must have {expected} values, got {len(positions)}.'
+        )
+    clamped: list[float] = []
+    for name, val_raw, (low, high) in zip(
+        TIAGO_JOINT_NAMES, positions, TIAGO_JOINT_LIMITS, strict=True
+    ):
+        val = float(val_raw)
+        if not math.isfinite(val):
+            raise ValueError(f'Joint {name} value must be finite, got {val_raw!r}.')
+        clamped.append(min(max(val, low), high))
+    return tuple(clamped)
+
+
 def validate_tiago_posture(positions: Sequence[float]) -> tuple[float, ...]:
     """Validate a 10-DOF TIAGo arm/torso/head posture against SDF joint limits."""
     expected = len(TIAGO_JOINT_NAMES)
@@ -509,6 +528,55 @@ def validate_tiago_posture(positions: Sequence[float]) -> tuple[float, ...]:
     return tuple(validated)
 
 
+def interpolate_posture_trajectory(
+    start_positions: Sequence[float],
+    target_positions: Sequence[float],
+    duration_sec: float,
+    *,
+    rate_hz: float = 25.0,
+) -> list[PostureTrajectoryPoint]:
+    """Generate a smooth minimum-jerk multi-point 10-DOF TIAGo JointTrajectory.
+
+    Uses a C2-continuous quintic time-scaling profile ``10*u^3 - 15*u^4 + 6*u^5``
+    from ``start_positions`` (clamped to SDF limits) to ``target_positions``
+    (strictly validated against SDF limits) with zero endpoint velocities.
+    """
+    q_start = clamp_tiago_posture(start_positions)
+    q_target = validate_tiago_posture(target_positions)
+    dur = max(0.10, float(duration_sec))
+    hz = max(5.0, float(rate_hz))
+
+    num_steps = max(2, int(math.ceil(dur * hz)))
+    points: list[PostureTrajectoryPoint] = []
+    for idx in range(1, num_steps + 1):
+        u = idx / num_steps
+        t_sec = dur * u
+        u2 = u * u
+        u3 = u2 * u
+        u4 = u3 * u
+        u5 = u4 * u
+        s = 10.0 * u3 - 15.0 * u4 + 6.0 * u5
+        ds_dt = (30.0 * u2 - 60.0 * u3 + 30.0 * u4) / dur
+
+        pos = tuple(
+            min(max(a + s * (b - a), lo), hi)
+            for a, b, (lo, hi) in zip(q_start, q_target, TIAGO_JOINT_LIMITS, strict=True)
+        )
+        vel = (
+            tuple(0.0 for _ in q_target)
+            if idx == num_steps
+            else tuple((b - a) * ds_dt for a, b in zip(q_start, q_target, strict=True))
+        )
+        points.append(
+            PostureTrajectoryPoint(
+                time_from_start_sec=t_sec,
+                positions=pos,
+                velocities=vel,
+            )
+        )
+    return points
+
+
 def validate_mission(mission: str) -> str:
     """Validate and normalize a TiagoTransport mission identifier."""
     normalized = str(mission or '').strip().upper()
@@ -527,28 +595,34 @@ def plan_transport_mission(
     waypoint_name: str = '',
     waypoints: Mapping[str, Sequence[float]] = DEFAULT_WAYPOINTS,
 ) -> tuple[MissionStep, ...]:
-    """Build the validated ordered step sequence for a TIAGo logistics mission."""
+    """Build the validated ordered step sequence for a TIAGo logistics mission.
+
+    Note: Each delivery mission finishes stowed directly at its dropoff station
+    (``poste_a``, ``poste_b``, or ``expedition``) with zero redundant corridor_center
+    or home detours so TIAGo is already in position for the next handoff!
+    """
     canonical = validate_mission(mission)
 
     if canonical == 'PICK_STOCK_DELIVER_POSTE_A':
         return (
-            MissionStep('posture', 'stow', 'STOWING_FOR_TRANSIT', 0.03, 0.03, duration_sec=1.2),
-            MissionStep('navigate', 'stock', 'DRIVING_TO_STOCK', 0.04, 0.25),
-            MissionStep('posture', 'reach_table', 'PICKING_AT_STOCK', 0.30, 0.30),
-            MissionStep('attach', 'tiago1', 'ATTACHED_AT_STOCK', 0.34, 0.34, stage='IN_TRANSIT_A'),
-            MissionStep('posture', 'carry', 'LIFTING_PART', 0.40, 0.40),
-            MissionStep('navigate', 'poste_a', 'DRIVING_TO_POSTE_A', 0.40, 0.65),
-            MissionStep('posture', 'reach_table', 'PLACING_AT_POSTE_A', 0.72, 0.72),
-            MissionStep('attach', 'poste_a_in', 'PLACED_AT_POSTE_A', 0.76, 0.76, stage='AT_POSTE_A'),
-            MissionStep('posture', 'stow', 'STOWING_ARM', 0.80, 0.80),
-            MissionStep('navigate', 'corridor_center', 'STAGING_CORRIDOR_CENTER', 0.80, 1.00),
+            MissionStep('posture', 'stow', 'STOWING_FOR_TRANSIT', 0.00, 0.05, duration_sec=1.0),
+            MissionStep('navigate', 'stock', 'DRIVING_TO_STOCK', 0.05, 0.32),
+            MissionStep('posture', 'reach_table', 'PICKING_AT_STOCK', 0.32, 0.42, duration_sec=1.2),
+            MissionStep('attach', 'tiago1', 'ATTACHED_AT_STOCK', 0.44, 0.44, stage='IN_TRANSIT_A'),
+            MissionStep('posture', 'carry', 'LIFTING_PART', 0.44, 0.54, duration_sec=1.0),
+            MissionStep('navigate', 'poste_a', 'DRIVING_TO_POSTE_A', 0.54, 0.82),
+            MissionStep('posture', 'reach_table', 'PLACING_AT_POSTE_A', 0.82, 0.90, duration_sec=1.2),
+            MissionStep('attach', 'poste_a_in', 'PLACED_AT_POSTE_A', 0.92, 0.92, stage='AT_POSTE_A'),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.92, 1.00, duration_sec=1.0),
         )
 
     if canonical == 'PICK_POSTE_A_DELIVER_POSTE_B':
         return (
-            MissionStep('posture', 'stow', 'STOWING_FOR_TRANSIT', 0.03, 0.03, duration_sec=1.0),
-            MissionStep('navigate', 'poste_a', 'DRIVING_TO_POSTE_A', 0.04, 0.25),
-            MissionStep('posture', 'reach_table', 'PICKING_AT_POSTE_A', 0.32, 0.32),
+            MissionStep('posture', 'stow', 'STOWING_FOR_TRANSIT', 0.00, 0.05, duration_sec=1.0),
+            MissionStep('navigate', 'poste_a', 'DRIVING_TO_POSTE_A', 0.05, 0.22),
+            MissionStep(
+                'posture', 'reach_table', 'PICKING_AT_POSTE_A', 0.22, 0.34, duration_sec=1.2
+            ),
             MissionStep(
                 'attach',
                 'tiago1',
@@ -557,52 +631,58 @@ def plan_transport_mission(
                 0.36,
                 stage='IN_TRANSIT_A_TO_B',
             ),
-            MissionStep('posture', 'carry', 'LIFTING_PART_AT_POSTE_A', 0.40, 0.40),
-            MissionStep('navigate', 'poste_b', 'DRIVING_A_TO_B_CORRIDOR', 0.40, 0.68),
-            MissionStep('posture', 'reach_table', 'PLACING_AT_POSTE_B', 0.74, 0.74),
+            MissionStep(
+                'posture', 'carry', 'LIFTING_PART_AT_POSTE_A', 0.36, 0.46, duration_sec=1.0
+            ),
+            MissionStep('navigate', 'poste_b', 'DRIVING_A_TO_B_CORRIDOR', 0.46, 0.80),
+            MissionStep(
+                'posture', 'reach_table', 'PLACING_AT_POSTE_B', 0.80, 0.90, duration_sec=1.2
+            ),
             MissionStep(
                 'attach',
                 'poste_b_in',
                 'PLACED_AT_POSTE_B_IN',
-                0.78,
-                0.78,
+                0.92,
+                0.92,
                 stage='POSTE_B_IN',
             ),
-            MissionStep('posture', 'stow', 'STOWING_ARM', 0.82, 0.82),
-            MissionStep('navigate', 'corridor_center', 'STAGING_CORRIDOR_CENTER', 0.82, 1.00),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.92, 1.00, duration_sec=1.0),
         )
 
     if canonical == 'PICK_POSTE_B_DELIVER_EXPEDITION':
         return (
-            MissionStep('posture', 'stow', 'STOWING_FOR_TRANSIT', 0.03, 0.03, duration_sec=1.0),
-            MissionStep('navigate', 'poste_b', 'DRIVING_TO_POSTE_B', 0.04, 0.25),
-            MissionStep('posture', 'reach_table', 'PICKING_AT_POSTE_B', 0.30, 0.30),
+            MissionStep('posture', 'stow', 'STOWING_FOR_TRANSIT', 0.00, 0.05, duration_sec=1.0),
+            MissionStep('navigate', 'poste_b', 'DRIVING_TO_POSTE_B', 0.05, 0.22),
+            MissionStep(
+                'posture', 'reach_table', 'PICKING_AT_POSTE_B', 0.22, 0.34, duration_sec=1.2
+            ),
             MissionStep(
                 'attach',
                 'tiago1',
                 'PICKED_AT_POSTE_B_OUT',
-                0.34,
-                0.34,
+                0.36,
+                0.36,
                 stage='IN_TRANSIT_EXP',
             ),
-            MissionStep('posture', 'carry', 'LIFTING_PART', 0.40, 0.40),
-            MissionStep('navigate', 'expedition', 'DRIVING_TO_EXPEDITION', 0.40, 0.65),
-            MissionStep('posture', 'reach_table', 'PLACING_AT_EXPEDITION', 0.72, 0.72),
+            MissionStep('posture', 'carry', 'LIFTING_PART', 0.36, 0.46, duration_sec=1.0),
+            MissionStep('navigate', 'expedition', 'DRIVING_TO_EXPEDITION', 0.46, 0.80),
+            MissionStep(
+                'posture', 'reach_table', 'PLACING_AT_EXPEDITION', 0.80, 0.90, duration_sec=1.2
+            ),
             MissionStep(
                 'attach',
                 'world_expedition',
                 'PLACED_AT_EXPEDITION',
-                0.76,
-                0.76,
+                0.92,
+                0.92,
                 stage='EXPEDITED',
             ),
-            MissionStep('posture', 'stow', 'STOWING_ARM', 0.80, 0.80),
-            MissionStep('navigate', 'home', 'RETURNING_HOME', 0.80, 1.00),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.92, 1.00, duration_sec=1.0),
         )
 
     if canonical == 'GO_HOME':
         return (
-            MissionStep('posture', 'stow', 'STOWING_ARM', 0.15, 0.15),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.00, 0.15),
             MissionStep('navigate', 'home', 'RETURNING_HOME', 0.15, 1.00),
         )
 

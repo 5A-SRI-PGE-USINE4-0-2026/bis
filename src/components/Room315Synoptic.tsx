@@ -93,18 +93,46 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
   const effA = yaskawaEffector(zoneACx, yaskawaY, snapshot.yaskawaA.poseTarget, 'A');
   const effB = yaskawaEffector(zoneBCx, yaskawaY, snapshot.yaskawaB.poseTarget, 'B');
 
+  const activeWp = snapshot.liveSim?.activeWorkpiece as
+    | { holder?: string; quality_status?: string; simulated_defect?: boolean }
+    | undefined;
+  const wpHolder = String(activeWp?.holder ?? '').toLowerCase();
+  const partAtStaubli =
+    wpHolder === 'staubli1' || wpHolder === 'staubli' || wpHolder === 'staubli_ee' || wpHolder === 'staubli_fixture';
+  const wpIsDefect =
+    Boolean(activeWp?.simulated_defect) ||
+    String(activeWp?.quality_status ?? '').toUpperCase().includes('NON_CONFORM');
+  const partFill = wpIsDefect ? '#E55353' : '#4E93E6';
+
   const tiagoPos = (() => {
-    const p = snapshot.tiago.corridorProgress;
-    if (p <= 0.25) {
-      const t = p / 0.25;
-      return { x: 470 - t * 92, y: 88 + t * 238 };
+    const p = Math.max(0, Math.min(1, snapshot.tiago.corridorProgress));
+    const wp = snapshot.liveSim?.tiagoWorldPose;
+
+    if (snapshot.simConnected && wp && typeof wp.x === 'number' && typeof wp.y === 'number') {
+      // Empty return along north corridor (Expedition <-> Stock) without docking at Poste A/B
+      if (!snapshot.tiago.carryingPart && wp.y > -1.66 && (p < 0.22 || p > 0.78 || wp.y > -1.60)) {
+        const u = Math.max(0, Math.min(1, (-9.0 - wp.x) / 7.6));
+        const baseY = wp.y > -1.35 ? 165 : 94;
+        return { x: 444 + u * 52, y: baseY };
+      }
+    }
+
+    if (p <= 0.05) {
+      return { x: 444, y: 94 };
+    }
+    if (p < 0.25) {
+      const t = (p - 0.05) / 0.2;
+      return { x: 444 + t * (378 - 444), y: 94 + t * (326 - 94) };
     }
     if (p <= 0.75) {
       const t = (p - 0.25) / 0.5;
       return { x: 378 + t * 184, y: 326 };
     }
-    const t = (p - 0.75) / 0.25;
-    return { x: 562 - t * 92, y: 326 - t * 238 };
+    if (p < 0.95) {
+      const t = (p - 0.75) / 0.2;
+      return { x: 562 + t * (496 - 562), y: 326 + t * (94 - 326) };
+    }
+    return { x: 496, y: 94 };
   })();
 
   const humanInZone = Boolean(snapshot.liveSim?.humanInCollabZone);
@@ -217,7 +245,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
               width={12}
               height={12}
               rx={1.5}
-              fill="#4E93E6"
+              fill={partFill}
               stroke="#0E141B"
               strokeWidth={1.4}
             />
@@ -457,6 +485,14 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
       <text x="470" y="46" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#38B87C">
         COULOIR TIAGo
       </text>
+      <rect x="435" y="56" width="32" height="18" rx="2" fill="#13233D" stroke="#4E93E6" strokeWidth="1" />
+      <text x="451" y="68" textAnchor="middle" fontSize="7.5" fontWeight="700" fill="#99C2F7">
+        STOCK
+      </text>
+      <rect x="473" y="56" width="32" height="18" rx="2" fill="#102920" stroke="#38B87C" strokeWidth="1" />
+      <text x="489" y="68" textAnchor="middle" fontSize="7.5" fontWeight="700" fill="#86EFAC">
+        EXPÉD.
+      </text>
       <text x="470" y="236" textAnchor="middle" fontSize="8.5" fontFamily="monospace" fill="#687A8C">
         AUCUN
       </text>
@@ -560,6 +596,18 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         />
         <circle cx={zoneBCx + 16} cy={104} r={9} fill="#C49E38" />
         <line x1={zoneBCx + 16} y1={104} x2={zoneBCx - 20} y2={104} stroke="#C49E38" strokeWidth={5} strokeLinecap="round" />
+        {partAtStaubli && (
+          <rect
+            x={zoneBCx - 26}
+            y={98}
+            width={12}
+            height={12}
+            rx={1.5}
+            fill={partFill}
+            stroke="#E8EEF5"
+            strokeWidth={1.3}
+          />
+        )}
         <text x={zoneBCx} y={138} textAnchor="middle" fontSize="10" fill="#99A9BA">
           Stäubli TX2 (Reprise)
         </text>

@@ -511,6 +511,66 @@ class TestWorkpieceTwinAndConfig:
         poses = twin.compute_gazebo_variant_poses()
         assert all(pose[2] == -5.0 for pose in poses.values())
 
+    def test_6dof_robot_gripper_fk_and_smooth_handoff_blend(self) -> None:
+        fake_clock = [10.0]
+        twin = WorkpieceTwinEngine(handoff_blend_sec=0.25, clock_fn=lambda: fake_clock[0])
+        twin.handle_command('SPAWN_STOCK', 'P_FK', batch_id='B_FK')
+
+        # 1. Poste A HC10DT grasp_input -> lift -> on_fixture continuous FK
+        twin.update_poste_a_joints([-0.3139, 0.4314, 0.7394, 0.0486, -0.3201, 0.0])
+        p_grasp = twin.resolve_holder_pose6d('yaskawa_hc10dt_1')
+        assert math.isclose(p_grasp[0], -10.4518, abs_tol=0.02)
+        assert math.isclose(p_grasp[1], -2.5397, abs_tol=0.02)
+        assert math.isclose(p_grasp[2], 0.6756, abs_tol=0.02)
+
+        twin.update_poste_a_joints([-0.3256, 0.1181, 0.8850, 0.0084, -0.7736, 0.0])
+        p_lift = twin.resolve_holder_pose6d('yaskawa_hc10dt_1')
+        assert p_lift[2] > p_grasp[2] + 0.15  # lifts smoothly upward with arm
+
+        # 2. Poste B HC10 on_fixture FK aligns with poste_b_fixture anchor
+        twin.update_poste_b_joints([-1.8082, 0.5940, 0.6862, 0.2467, -0.1012, 0.0])
+        p_b_fix = twin.resolve_holder_pose6d('yaskawa_hc10_1')
+        assert math.isclose(p_b_fix[0], -14.74, abs_tol=0.03)
+        assert math.isclose(p_b_fix[1], -2.95, abs_tol=0.03)
+        assert math.isclose(p_b_fix[2], 0.67, abs_tol=0.03)
+
+        # 3. Staubli1 maps to staubli_ee (moving TCP), NOT static staubli_fixture
+        assert twin.canonicalize_holder('staubli1') == 'staubli_ee'
+        twin.update_staubli_joints([0.1247, 1.2574, 1.6773, 0.0, 0.2100, 0.0])
+        p_st_sh = twin.resolve_holder_pose6d('staubli1')
+        assert math.isclose(p_st_sh[0], -15.24, abs_tol=0.02)
+        assert math.isclose(p_st_sh[1], -5.53, abs_tol=0.02)
+
+        # 4. TIAGo 8-DOF torso+arm FK + minimum-jerk handoff blend from stock -> tiago
+        twin.update_tiago_pose(-9.00, -1.75, 0.0, 1.5708)
+        twin.update_tiago_joints(
+            [
+                'torso_lift_joint',
+                'arm_1_joint',
+                'arm_2_joint',
+                'arm_3_joint',
+                'arm_4_joint',
+                'arm_5_joint',
+                'arm_6_joint',
+                'arm_7_joint',
+            ],
+            [0.15, 1.57, 0.18, -1.57, 0.70, 0.00, -0.50, 0.00],
+        )
+        twin.handle_command('ATTACH', 'P_FK', holder='tiago1')
+        # At t=10.0 (u=0), blend starts cleanly at stock anchor (-9.00, -0.80, 0.76) with zero jump
+        p0 = twin.compute_gazebo_variant_poses()['usine40_part_raw']
+        assert math.isclose(p0[0], -9.00, abs_tol=1e-3)
+        assert math.isclose(p0[2], 0.76, abs_tol=1e-3)
+        # Halfway through blend (t=10.125, u=0.5), smoothly mid-way to arm_tool_link
+        fake_clock[0] = 10.125
+        pmid = twin.compute_gazebo_variant_poses()['usine40_part_raw']
+        assert -9.30 < pmid[0] < -9.00
+        # After blend (t=10.30), 100% locked to TIAGo arm_tool_link FK
+        fake_clock[0] = 10.30
+        pend = twin.compute_gazebo_variant_poses()['usine40_part_raw']
+        assert math.isclose(pend[0], -9.30, abs_tol=0.02)
+        assert math.isclose(pend[2], 0.821, abs_tol=0.02)
+
     def test_supervision_params_yaml_integrity(self) -> None:
         yaml_path = PACKAGE_ROOT / 'config' / 'supervision_params.yaml'
         assert yaml_path.is_file()

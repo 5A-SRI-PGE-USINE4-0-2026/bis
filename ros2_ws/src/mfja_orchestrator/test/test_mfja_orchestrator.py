@@ -265,6 +265,21 @@ class TestMfjaSupervisorAndTopology(unittest.TestCase):
         snap_done = self.sup.to_cell_snapshot()
         self.assertEqual([s["status"] for s in snap_done["steps"]], ["done", "done", "done", "done"])
 
+    def test_tiago_parked_poses_persist_without_snap_to_center(self) -> None:
+        for wx, wy, expected_p in (
+            (-9.00, -1.55, 0.05),   # Stock
+            (-10.45, -1.85, 0.25),  # Poste A parked
+            (-15.10, -1.85, 0.75),  # Poste B parked
+            (-16.60, -1.55, 0.95),  # Expedition parked
+        ):
+            self.sup.ingest_sim_tiago_pose(wx, wy, 0.0, -1.5708)
+            for _ in range(10):
+                self.sup.tick(0.05)
+            snap = self.sup.to_cell_snapshot()
+            self.assertAlmostEqual(snap["tiago"]["corridorProgress"], expected_p, places=2)
+            self.assertAlmostEqual(snap["liveSim"]["tiagoWorldPose"]["x"], wx, places=2)
+            self.assertAlmostEqual(snap["liveSim"]["tiagoWorldPose"]["y"], wy, places=2)
+
     def test_topological_validation_rejects_conveyor_ab_and_accepts_tiago(self) -> None:
         bad = self.sup.evaluate_natural_language(
             "Transfère la pièce vers le Poste B par le convoyeur Montrac sans TIAGo"

@@ -1,7 +1,8 @@
-"""Pure-Python workpiece digital twin state & Gazebo visual-variant pose engine.
+"""Pure-Python workpiece digital twin state & 6-DOF Gazebo visual-variant pose engine.
 
-Zero ROS 2 dependencies. Manages workpiece lifecycle, dynamic holder tracking
-(TIAGo, local Montrac left/right shuttles, static cell anchors),
+Zero ROS 2 dependencies. Manages workpiece lifecycle, exact SE(3) forward-kinematics
+gripper TCP tracking for all 4 cell robots (`yaskawa_hc10dt_1`, `yaskawa_hc10_1`,
+`staubli1`, `tiago1`), local Montrac left/right shuttles, static cell anchors,
 and visual variant selection (`usine40_part_raw`, `usine40_part_op1_ok`,
 `usine40_part_ok`, `usine40_part_defect`).
 """
@@ -10,10 +11,48 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Dict, List, Optional, Sequence, Tuple
+import time
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 
 Pose4D = Tuple[float, float, float, float]
+Pose6D = Tuple[float, float, float, float, float, float]
+Mat4 = List[List[float]]
+
+YASKAWA_JOINT_NAMES: Tuple[str, ...] = (
+    'joint_1_s',
+    'joint_2_l',
+    'joint_3_u',
+    'joint_4_r',
+    'joint_5_b',
+    'joint_6_t',
+)
+
+STAUBLI_JOINT_NAMES: Tuple[str, ...] = (
+    'joint_1',
+    'joint_2',
+    'joint_3',
+    'joint_4',
+    'joint_5',
+    'joint_6',
+)
+
+TIAGO_FK_JOINT_NAMES: Tuple[str, ...] = (
+    'torso_lift_joint',
+    'arm_1_joint',
+    'arm_2_joint',
+    'arm_3_joint',
+    'arm_4_joint',
+    'arm_5_joint',
+    'arm_6_joint',
+    'arm_7_joint',
+)
+
+DEFAULT_ROBOT_BASES: Dict[str, Pose4D] = {
+    'poste_a': (-10.4366, -3.00, 0.62, 1.57),
+    'poste_b': (-15.1622, -3.00, 0.62, 1.57),
+    'staubli': (-15.1622, -6.00, 1.00, 1.57),
+}
 
 DEFAULT_ANCHORS: Dict[str, Pose4D] = {
     'stock': (-9.00, -0.80, 0.76, 0.0),
@@ -59,8 +98,9 @@ HOLDER_ALIASES: Dict[str, str] = {
     'poste_b_arm': 'poste_b_ee',
     'yaskawa_hc10_1': 'poste_b_ee',
     'staubli': 'staubli_fixture',
-    'staubli1': 'staubli_fixture',
+    'staubli1': 'staubli_ee',
     'staubli_arm': 'staubli_ee',
+    'staubli_gripper': 'staubli_ee',
     'scrap': 'scrap_bin',
     'tiago1': 'tiago',
     'tiago_gripper': 'tiago',
@@ -119,6 +159,185 @@ POST_OP2_STAGES = {
 }
 
 
+# ----------------------------------------------------------------------
+# Pure-Python SE(3) Forward Kinematics Helpers
+# ----------------------------------------------------------------------
+
+
+def _mat_mul(a: Mat4, b: Mat4) -> Mat4:
+    return [
+        [
+            a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j] + a[i][3] * b[3][j]
+            for j in range(4)
+        ]
+        for i in range(4)
+    ]
+
+
+def _mat_rpy_xyz(x: float, y: float, z: float, r: float, p: float, yw: float) -> Mat4:
+    cr, sr = math.cos(r), math.sin(r)
+    cp, sp = math.cos(p), math.sin(p)
+    cy, sy = math.cos(yw), math.sin(yw)
+    return [
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr, x],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr, y],
+        [-sp, cp * sr, cp * cr, z],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def _rot_axis(axis: Tuple[float, float, float], angle: float) -> Mat4:
+    ax, ay, az = axis
+    c, s = math.cos(angle), math.sin(angle)
+    v = 1.0 - c
+    return [
+        [ax * ax * v + c, ax * ay * v - az * s, ax * az * v + ay * s, 0.0],
+        [ay * ax * v + az * s, ay * ay * v + c, ay * az * v - ax * s, 0.0],
+        [az * ax * v - ay * s, az * ay * v + ax * s, az * az * v + c, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def _rpy_from_mat(t_mat: Mat4) -> Tuple[float, float, float]:
+    sy_val = max(-1.0, min(1.0, -t_mat[2][0]))
+    pitch = math.asin(sy_val)
+    if abs(math.cos(pitch)) > 1e-6:
+        roll = math.atan2(t_mat[2][1], t_mat[2][2])
+        yaw = math.atan2(t_mat[1][0], t_mat[0][0])
+    else:
+        roll = 0.0
+        yaw = math.atan2(-t_mat[0][1], t_mat[1][1])
+    return (roll, pitch, yaw)
+
+
+def quaternion_from_yaw(yaw: float) -> Tuple[float, float, float, float]:
+    half = 0.5 * float(yaw)
+    return (0.0, 0.0, math.sin(half), math.cos(half))
+
+
+def quaternion_from_rpy(roll: float, pitch: float, yaw: float) -> Tuple[float, float, float, float]:
+    cr, sr = math.cos(0.5 * roll), math.sin(0.5 * roll)
+    cp, sp = math.cos(0.5 * pitch), math.sin(0.5 * pitch)
+    cy, sy = math.cos(0.5 * yaw), math.sin(0.5 * yaw)
+    qx = sr * cp * cy - cr * sp * sy
+    qy = cr * sp * cy + sr * cp * sy
+    qz = cr * cp * sy - sr * sp * cy
+    qw = cr * cp * cy + sr * sp * sy
+    return (float(qx), float(qy), float(qz), float(qw))
+
+
+def yaw_from_quaternion(x: float, y: float, z: float, w: float) -> float:
+    siny_cosp = 2.0 * (w * z + x * y)
+    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
+    return float(math.atan2(siny_cosp, cosy_cosp))
+
+
+def fk_yaskawa_gripper_pose6d(
+    base_pose: Pose4D,
+    joints: Sequence[float],
+    tcp_z_from_j6: float,
+    grasp_depth_m: float = 0.055,
+) -> Pose6D:
+    """Exact SE(3) forward kinematics for Yaskawa HC10DT / HC10 `gripper_tcp` + upright part frame."""
+    bx, by, bz, byaw = base_pose
+    q0, q1, q2, q3, q4, q5 = [float(v) for v in joints[:6]]
+    t_mat = _mat_rpy_xyz(bx, by, bz, 0.0, 0.0, byaw)
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, 0.275, 0.0, 0.0, 0.0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), q0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 1.0, 0.0), q1))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, 0.700, 0.0, 0.0, 0.0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, -1.0, 0.0), q2))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, -0.500, 0.0, 0.0, 0.0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), q3))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.162, 0.0, 0.0, 0.0, 0.0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, -1.0, 0.0), q4))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), q5))
+    # link_6_t -> gripper_tcp has Rx(pi) so tool +Z points downward; adding grasp_depth_m along
+    # tool +Z and post-multiplying Rx(pi) places the workpiece upright between the gripper jaws.
+    t_tcp = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, tcp_z_from_j6, math.pi, 0.0, 0.0))
+    t_part = _mat_mul(t_tcp, _mat_rpy_xyz(0.0, 0.0, grasp_depth_m, math.pi, 0.0, 0.0))
+    r, p, yw = _rpy_from_mat(t_part)
+    return (t_part[0][3], t_part[1][3], t_part[2][3], r, p, yw)
+
+
+def fk_staubli_gripper_pose6d(
+    base_pose: Pose4D,
+    joints: Sequence[float],
+    grasp_depth_m: float = 0.055,
+) -> Pose6D:
+    """Exact SE(3) forward kinematics for Staubli TX2-60L `gripper_tcp` + upright part frame."""
+    bx, by, bz, byaw = base_pose
+    q0, q1, q2, q3, q4, q5 = [float(v) for v in joints[:6]]
+    t_mat = _mat_rpy_xyz(bx, by, bz, 0.0, 0.0, byaw)
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, 0.375, 0.0, 0.0, 0.0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), q0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 1.0, 0.0), q1))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.02, 0.40, 0.0, 0.0, 0.0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 1.0, 0.0), q2))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), q3))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, 0.45, 0.0, 0.0, 0.0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 1.0, 0.0), q4))
+    t_tcp = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, 0.07 + 0.0647, 0.0, 0.0, 0.0))
+    t_tcp = _mat_mul(t_tcp, _rot_axis((0.0, 0.0, 1.0), q5))
+    # At downward grasp (q1+q2+q4 ~ pi), tool +Z points downward; Ry(-pi) restores upright +Z.
+    t_part = _mat_mul(t_tcp, _mat_rpy_xyz(0.0, 0.0, grasp_depth_m, 0.0, -math.pi, 0.0))
+    r, p, yw = _rpy_from_mat(t_part)
+    return (t_part[0][3], t_part[1][3], t_part[2][3], r, p, yw)
+
+
+def fk_tiago_gripper_pose6d(
+    base_pose: Pose4D,
+    joints: Sequence[float],
+    tool_tip_offset: Tuple[float, float, float] = (0.06, 0.0, 0.0),
+) -> Pose6D:
+    """Exact SE(3) forward kinematics for TIAGo `torso_lift_joint` + `arm_1..arm_7` -> `arm_tool_link`."""
+    bx, by, bz, byaw = base_pose
+    torso = float(joints[0])
+    arm = [float(v) for v in joints[1:8]]
+    hp = 0.5 * math.pi
+    t_mat = _mat_rpy_xyz(bx, by, bz, 0.0, 0.0, byaw)
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(-0.062, 0.0, 0.193 + 0.597 + torso, 0.0, 0.0, 0.0))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.15505, 0.014, -0.151, 0.0, 0.0, -hp))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), arm[0]))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.125, 0.0195, -0.031, hp, 0.0, 0.0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), arm[1]))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0895, 0.0, -0.0015, -hp, 0.0, hp))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), arm[2]))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(-0.02, -0.027, -0.222, -hp, -hp, 0.0))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), arm[3]))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(-0.162, 0.02, 0.027, hp, -hp, -hp))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), arm[4]))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, 0.15, 0.0, -hp, -hp))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), arm[5]))
+    t_mat = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, 0.0, hp, 0.0, hp))
+    t_mat = _mat_mul(t_mat, _rot_axis((0.0, 0.0, 1.0), arm[6]))
+    t_tool = _mat_mul(t_mat, _mat_rpy_xyz(0.0, 0.0, 0.046, hp, -hp, math.pi))
+    t_tip = _mat_mul(
+        t_tool,
+        _mat_rpy_xyz(tool_tip_offset[0], tool_tip_offset[1], tool_tip_offset[2], 0.0, 0.0, 0.0),
+    )
+    # Keep workpiece upright (+Z world) on TIAGo's wrist flange while tracking exact 3D tip XYZ
+    return (t_tip[0][3], t_tip[1][3], t_tip[2][3], 0.0, 0.0, byaw)
+
+
+def _extract_ordered_joints(
+    expected_names: Tuple[str, ...],
+    names_or_positions: Sequence[object],
+    positions: Optional[Sequence[float]] = None,
+) -> Optional[Tuple[float, ...]]:
+    if positions is None:
+        if len(names_or_positions) < len(expected_names):
+            return None
+        return tuple(float(v) for v in names_or_positions[: len(expected_names)])  # type: ignore[arg-type]
+    name_map = {
+        str(n): float(p)
+        for n, p in zip(names_or_positions, positions)
+    }
+    if not all(req in name_map for req in expected_names):
+        return None
+    return tuple(name_map[req] for req in expected_names)
+
+
 @dataclass
 class WorkpieceRecord:
     """Tracked digital-twin state of a single workpiece."""
@@ -132,6 +351,7 @@ class WorkpieceRecord:
     defect_type: str = ''
     rework_count: int = 0
     pose: Pose4D = (-9.00, -0.80, 0.76, 0.0)
+    pose6d: Pose6D = (-9.00, -0.80, 0.76, 0.0, 0.0, 0.0)
 
     def to_dict(self) -> Dict[str, object]:
         return {
@@ -152,28 +372,20 @@ class WorkpieceRecord:
         }
 
 
-def quaternion_from_yaw(yaw: float) -> Tuple[float, float, float, float]:
-    half = 0.5 * float(yaw)
-    return (0.0, 0.0, math.sin(half), math.cos(half))
-
-
-def yaw_from_quaternion(x: float, y: float, z: float, w: float) -> float:
-    siny_cosp = 2.0 * (w * z + x * y)
-    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
-    return float(math.atan2(siny_cosp, cosy_cosp))
-
-
 class WorkpieceTwinEngine:
-    """Pure-Python manager for workpiece state and Gazebo visual variant poses."""
+    """Pure-Python manager for workpiece state and 6-DOF Gazebo visual variant poses."""
 
     def __init__(
         self,
         anchors: Optional[Dict[str, Sequence[float]]] = None,
         variant_models: Optional[Dict[str, str]] = None,
+        robot_bases: Optional[Dict[str, Sequence[float]]] = None,
         hidden_z: float = -5.0,
         defect_yaw_offset_rad: float = 0.45,
         tiago_carry_offset: Sequence[float] = (0.38, 0.0, 0.88),
         shuttle_z_offset: float = 0.06,
+        handoff_blend_sec: float = 0.0,
+        clock_fn: Callable[[], float] = time.monotonic,
     ) -> None:
         self.anchors: Dict[str, Pose4D] = dict(DEFAULT_ANCHORS)
         if anchors:
@@ -182,6 +394,19 @@ class WorkpieceTwinEngine:
                 while len(vals) < 4:
                     vals.append(0.0)
                 self.anchors[key.strip().lower()] = (
+                    float(vals[0]),
+                    float(vals[1]),
+                    float(vals[2]),
+                    float(vals[3]),
+                )
+
+        self.robot_bases: Dict[str, Pose4D] = dict(DEFAULT_ROBOT_BASES)
+        if robot_bases:
+            for key, val in robot_bases.items():
+                vals = list(val)
+                while len(vals) < 4:
+                    vals.append(0.0)
+                self.robot_bases[key.strip().lower()] = (
                     float(vals[0]),
                     float(vals[1]),
                     float(vals[2]),
@@ -204,6 +429,11 @@ class WorkpieceTwinEngine:
             off.append(0.0)
         self.tiago_carry_offset = (float(off[0]), float(off[1]), float(off[2]))
         self.shuttle_z_offset = float(shuttle_z_offset)
+        self.handoff_blend_sec = max(0.0, float(handoff_blend_sec))
+        self._clock = clock_fn
+        self._blend_from_pose6d: Optional[Pose6D] = None
+        self._blend_start_ts: float = 0.0
+        self._blend_part_id: Optional[str] = None
 
         self.workpieces: Dict[str, WorkpieceRecord] = {}
         self.active_part_id: Optional[str] = None
@@ -211,6 +441,11 @@ class WorkpieceTwinEngine:
         self.tiago_pose: Optional[Pose4D] = None
         self.left_shuttle_pose: Optional[Pose4D] = None
         self.right_shuttle_pose: Optional[Pose4D] = None
+
+        self.poste_a_joints: Optional[Tuple[float, ...]] = None
+        self.poste_b_joints: Optional[Tuple[float, ...]] = None
+        self.staubli_joints: Optional[Tuple[float, ...]] = None
+        self.tiago_joints: Optional[Tuple[float, ...]] = None
 
     @staticmethod
     def canonicalize_holder(holder: str) -> str:
@@ -226,12 +461,81 @@ class WorkpieceTwinEngine:
     def update_right_shuttle_pose(self, x: float, y: float, z: float, yaw: float) -> None:
         self.right_shuttle_pose = (float(x), float(y), float(z), float(yaw))
 
-    def resolve_holder_pose(self, holder: str) -> Pose4D:
-        """Compute current world pose (x, y, z, yaw) for a static or dynamic holder."""
+    def update_poste_a_joints(
+        self,
+        names_or_positions: Sequence[object],
+        positions: Optional[Sequence[float]] = None,
+    ) -> bool:
+        extracted = _extract_ordered_joints(YASKAWA_JOINT_NAMES, names_or_positions, positions)
+        if extracted is None:
+            return False
+        self.poste_a_joints = extracted
+        return True
+
+    def update_poste_b_joints(
+        self,
+        names_or_positions: Sequence[object],
+        positions: Optional[Sequence[float]] = None,
+    ) -> bool:
+        extracted = _extract_ordered_joints(YASKAWA_JOINT_NAMES, names_or_positions, positions)
+        if extracted is None:
+            return False
+        self.poste_b_joints = extracted
+        return True
+
+    def update_staubli_joints(
+        self,
+        names_or_positions: Sequence[object],
+        positions: Optional[Sequence[float]] = None,
+    ) -> bool:
+        extracted = _extract_ordered_joints(STAUBLI_JOINT_NAMES, names_or_positions, positions)
+        if extracted is None:
+            return False
+        self.staubli_joints = extracted
+        return True
+
+    def update_tiago_joints(
+        self,
+        names_or_positions: Sequence[object],
+        positions: Optional[Sequence[float]] = None,
+    ) -> bool:
+        extracted = _extract_ordered_joints(TIAGO_FK_JOINT_NAMES, names_or_positions, positions)
+        if extracted is None:
+            return False
+        self.tiago_joints = extracted
+        return True
+
+    def resolve_holder_pose6d(self, holder: str) -> Pose6D:
+        """Compute current 6-DOF world pose (x, y, z, roll, pitch, yaw) for any holder."""
         canon = self.canonicalize_holder(holder)
+
+        if canon == 'poste_a_ee' and self.poste_a_joints is not None:
+            return fk_yaskawa_gripper_pose6d(
+                self.robot_bases['poste_a'],
+                self.poste_a_joints,
+                tcp_z_from_j6=-0.3215,
+                grasp_depth_m=0.055,
+            )
+
+        if canon == 'poste_b_ee' and self.poste_b_joints is not None:
+            return fk_yaskawa_gripper_pose6d(
+                self.robot_bases['poste_b'],
+                self.poste_b_joints,
+                tcp_z_from_j6=-0.2482,
+                grasp_depth_m=0.055,
+            )
+
+        if canon == 'staubli_ee' and self.staubli_joints is not None:
+            return fk_staubli_gripper_pose6d(
+                self.robot_bases['staubli'],
+                self.staubli_joints,
+                grasp_depth_m=0.055,
+            )
 
         if canon == 'tiago':
             if self.tiago_pose is not None:
+                if self.tiago_joints is not None:
+                    return fk_tiago_gripper_pose6d(self.tiago_pose, self.tiago_joints)
                 tx, ty, tz, tyaw = self.tiago_pose
                 dx, dy, dz = self.tiago_carry_offset
                 cos_y = math.cos(tyaw)
@@ -239,25 +543,35 @@ class WorkpieceTwinEngine:
                 wx = tx + dx * cos_y - dy * sin_y
                 wy = ty + dx * sin_y + dy * cos_y
                 wz = tz + dz
-                return (wx, wy, wz, tyaw)
-            return self.anchors['stock']
+                return (wx, wy, wz, 0.0, 0.0, tyaw)
+            sx, sy, sz, syaw = self.anchors['stock']
+            return (sx, sy, sz, 0.0, 0.0, syaw)
 
         if canon == 'left_shuttle':
             if self.left_shuttle_pose is not None:
                 sx, sy, sz, syaw = self.left_shuttle_pose
-                return (sx, sy, sz + self.shuttle_z_offset, syaw)
-            return self.anchors['left_slot_1']
+                return (sx, sy, sz + self.shuttle_z_offset, 0.0, 0.0, syaw)
+            ax, ay, az, ayaw = self.anchors['left_slot_1']
+            return (ax, ay, az, 0.0, 0.0, ayaw)
 
         if canon == 'right_shuttle':
             if self.right_shuttle_pose is not None:
                 sx, sy, sz, syaw = self.right_shuttle_pose
-                return (sx, sy, sz + self.shuttle_z_offset, syaw)
-            return self.anchors['right_slot_1']
+                return (sx, sy, sz + self.shuttle_z_offset, 0.0, 0.0, syaw)
+            ax, ay, az, ayaw = self.anchors['right_slot_1']
+            return (ax, ay, az, 0.0, 0.0, ayaw)
 
         if canon in self.anchors:
-            return self.anchors[canon]
+            ax, ay, az, ayaw = self.anchors[canon]
+            return (ax, ay, az, 0.0, 0.0, ayaw)
 
-        return self.anchors['stock']
+        ax, ay, az, ayaw = self.anchors['stock']
+        return (ax, ay, az, 0.0, 0.0, ayaw)
+
+    def resolve_holder_pose(self, holder: str) -> Pose4D:
+        """Compute current 4-DOF world pose (x, y, z, yaw) for backward compatibility."""
+        x, y, z, _r, _p, yaw = self.resolve_holder_pose6d(holder)
+        return (x, y, z, yaw)
 
     def select_visual_variant_key(self, record: WorkpieceRecord) -> str:
         """Select visual variant key in {'raw', 'op1_ok', 'ok', 'defect'}."""
@@ -291,6 +605,8 @@ class WorkpieceTwinEngine:
         if cmd in ('RESET', 'RESET_ALL', 'CLEAR_ALL'):
             self.workpieces.clear()
             self.active_part_id = None
+            self._blend_from_pose6d = None
+            self._blend_part_id = None
             return True, 'Cleared all workpieces and hid Gazebo visual variants', None
 
         if not part_id:
@@ -298,6 +614,9 @@ class WorkpieceTwinEngine:
 
         if cmd in ('SPAWN_STOCK', 'SPAWN'):
             canon_holder = self.canonicalize_holder(holder or 'stock')
+            p6 = self.resolve_holder_pose6d(canon_holder)
+            self._blend_from_pose6d = None
+            self._blend_part_id = None
             rec = WorkpieceRecord(
                 part_id=part_id,
                 batch_id=batch_id,
@@ -307,7 +626,8 @@ class WorkpieceTwinEngine:
                 simulated_defect=bool(simulated_defect),
                 defect_type=defect_type or ('SURFACE_MISALIGNMENT' if simulated_defect else ''),
                 rework_count=0,
-                pose=self.resolve_holder_pose(canon_holder),
+                pose=(p6[0], p6[1], p6[2], p6[5]),
+                pose6d=p6,
             )
             self.workpieces[part_id] = rec
             self.active_part_id = part_id
@@ -315,8 +635,8 @@ class WorkpieceTwinEngine:
 
         rec = self.workpieces.get(part_id)
         if rec is None:
-            # Implicitly register if an external station updates an unknown part_id
             canon_holder = self.canonicalize_holder(holder or 'stock')
+            p6 = self.resolve_holder_pose6d(canon_holder)
             rec = WorkpieceRecord(
                 part_id=part_id,
                 batch_id=batch_id,
@@ -325,9 +645,13 @@ class WorkpieceTwinEngine:
                 quality_status=(quality_status or 'PENDING').upper(),
                 simulated_defect=bool(simulated_defect),
                 defect_type=defect_type,
-                pose=self.resolve_holder_pose(canon_holder),
+                pose=(p6[0], p6[1], p6[2], p6[5]),
+                pose6d=p6,
             )
             self.workpieces[part_id] = rec
+
+        prev_holder = rec.holder
+        prev_pose6d = rec.pose6d
 
         self.active_part_id = part_id
         if batch_id:
@@ -382,25 +706,67 @@ class WorkpieceTwinEngine:
         else:
             return False, f'Unknown workpiece management command "{command}"', rec
 
-        rec.pose = self.resolve_holder_pose(rec.holder)
+        target_p6 = self.resolve_holder_pose6d(rec.holder)
+        if (
+            self.handoff_blend_sec > 0.0
+            and rec.holder != prev_holder
+            and math.hypot(
+                target_p6[0] - prev_pose6d[0],
+                target_p6[1] - prev_pose6d[1],
+            ) < 1.2
+        ):
+            self._blend_from_pose6d = prev_pose6d
+            self._blend_start_ts = self._clock()
+            self._blend_part_id = part_id
+        elif rec.holder != prev_holder:
+            self._blend_from_pose6d = None
+            self._blend_part_id = None
+
+        p6 = self._apply_handoff_blend(part_id, target_p6)
+        rec.pose6d = p6
+        rec.pose = (p6[0], p6[1], p6[2], p6[5])
         return True, f'Executed {cmd} on {part_id} (holder={rec.holder}, stage={rec.stage})', rec
+
+    def _apply_handoff_blend(self, part_id: str, target_p6: Pose6D) -> Pose6D:
+        if (
+            self.handoff_blend_sec <= 0.0
+            or self._blend_from_pose6d is None
+            or self._blend_part_id != part_id
+        ):
+            return target_p6
+        elapsed = self._clock() - self._blend_start_ts
+        if elapsed >= self.handoff_blend_sec:
+            self._blend_from_pose6d = None
+            self._blend_part_id = None
+            return target_p6
+        u = max(0.0, elapsed / self.handoff_blend_sec)
+        s = u * u * u * (10.0 + u * (-15.0 + 6.0 * u))
+        src = self._blend_from_pose6d
+        dyaw = math.atan2(math.sin(target_p6[5] - src[5]), math.cos(target_p6[5] - src[5]))
+        return (
+            src[0] + s * (target_p6[0] - src[0]),
+            src[1] + s * (target_p6[1] - src[1]),
+            src[2] + s * (target_p6[2] - src[2]),
+            src[3] + s * (target_p6[3] - src[3]),
+            src[4] + s * (target_p6[4] - src[4]),
+            src[5] + s * dyaw,
+        )
 
     def refresh_active_pose(self) -> Optional[WorkpieceRecord]:
         """Recompute the active workpiece pose from its current holder."""
         if not self.active_part_id or self.active_part_id not in self.workpieces:
             return None
         rec = self.workpieces[self.active_part_id]
-        rec.pose = self.resolve_holder_pose(rec.holder)
+        target_p6 = self.resolve_holder_pose6d(rec.holder)
+        p6 = self._apply_handoff_blend(rec.part_id, target_p6)
+        rec.pose6d = p6
+        rec.pose = (p6[0], p6[1], p6[2], p6[5])
         return rec
 
-    def compute_gazebo_variant_poses(self) -> Dict[str, Pose4D]:
-        """Return target poses for all 4 Gazebo preloaded visual variant models.
-
-        The active variant sits at the active workpiece pose (with `+0.45 rad` yaw
-        offset if defective) while all inactive variants are hidden at `z = hidden_z`.
-        """
-        hidden_pose: Pose4D = (0.0, 0.0, self.hidden_z, 0.0)
-        targets: Dict[str, Pose4D] = {
+    def compute_gazebo_variant_poses6d(self) -> Dict[str, Pose6D]:
+        """Return 6-DOF target poses `(x, y, z, roll, pitch, yaw)` for all 4 Gazebo variants."""
+        hidden_pose: Pose6D = (0.0, 0.0, self.hidden_z, 0.0, 0.0, 0.0)
+        targets: Dict[str, Pose6D] = {
             model_name: hidden_pose for model_name in self.variant_models.values()
         }
 
@@ -410,11 +776,16 @@ class WorkpieceTwinEngine:
 
         variant_key = self.select_visual_variant_key(active)
         active_model = self.variant_models[variant_key]
-        x, y, z, yaw = active.pose
+        x, y, z, roll, pitch, yaw = active.pose6d
         if variant_key == 'defect':
             yaw += self.defect_yaw_offset_rad
-        targets[active_model] = (x, y, z, yaw)
+        targets[active_model] = (x, y, z, roll, pitch, yaw)
         return targets
+
+    def compute_gazebo_variant_poses(self) -> Dict[str, Pose4D]:
+        """Return 4-DOF target poses `(x, y, z, yaw)` for all 4 Gazebo preloaded variants."""
+        poses6 = self.compute_gazebo_variant_poses6d()
+        return {name: (p[0], p[1], p[2], p[5]) for name, p in poses6.items()}
 
     def get_all_states_list(self) -> List[Dict[str, object]]:
         self.refresh_active_pose()
