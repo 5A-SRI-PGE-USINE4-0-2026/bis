@@ -25,7 +25,6 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
   const { preconditions, vlaCandidate, kpis } = snapshot;
   const [nlDraft, setNlDraft] = useState<string>(NL_PRESETS[0]);
   const nlInputId = useId();
-  const nlHintId = useId();
   const kpiProgId = useId();
 
   const handleSubmitNl = (e: React.FormEvent) => {
@@ -35,17 +34,15 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
     onParseNl(cleaned);
   };
 
-  const oeeVal =
-    kpis.oeeTrsPct ?? Math.round(((kpis.uptimePct ?? 99) / 100) * (kpis.conformityRatePct ?? 100));
   const targetBatch = Math.max(1, kpis.targetBatchCycles);
   const completedBatch = Math.max(0, Math.min(targetBatch, kpis.completedCycles));
 
   return (
     <div className="page-container">
-      <section className="kpi-strip four-cols" aria-label="Indicateurs de performance cellule">
+      <section className="kpi-strip" aria-label="Indicateurs">
         <div className="kpi-cell">
           <label htmlFor={kpiProgId} className="kpi-name">
-            Lot courant (Pièces)
+            Pièces
           </label>
           <span className="kpi-number num">
             {kpis.completedCycles} / {kpis.targetBatchCycles}
@@ -55,155 +52,127 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
           </progress>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-name">TRS / OEE</span>
-          <span className="kpi-number num">{oeeVal.toFixed(1)} %</span>
+          <span className="kpi-name">Conformité</span>
+          <span className="kpi-number num">{(kpis.conformityRatePct ?? 0).toFixed(0)} %</span>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-name">Conformité Vision ZED 2</span>
-          <span className="kpi-number num">{(kpis.conformityRatePct ?? 0).toFixed(1)} %</span>
-        </div>
-        <div className="kpi-cell">
-          <span className="kpi-name">Temps de cycle · Reprises TX2</span>
-          <span className="kpi-number num">
-            {(kpis.averageCycleTimeS ?? 0).toFixed(1)} s · {kpis.partsReworked ?? 0}
-          </span>
+          <span className="kpi-name">Reprises</span>
+          <span className="kpi-number num">{kpis.partsReworked ?? 0}</span>
         </div>
       </section>
 
-      <div className="two-col-grid">
-        <section className="panel-block">
-          <div className="panel-header">
-            <h2 ref={headingRef} tabIndex={-1} className="section-title">
-              Garde-fous Superviseur L1 &amp; Topologie Sans Convoyeur A↔B
-            </h2>
-            <span className="scada-tag ok">
-              <span className="scada-led" aria-hidden="true" />
-              <span>
-                {preconditions.filter((p) => p.passed).length}/{preconditions.length} VALIDÉS
-              </span>
-            </span>
-          </div>
-          <div className="panel-body">
-            <div className="precondition-list">
-              {preconditions.map((check) => (
-                <div
-                  key={check.id}
-                  className={`precondition-item ${check.passed ? '' : 'failed'}`}
-                >
-                  <div>
-                    <div className="precondition-label">{check.label}</div>
-                    <div className="mono precondition-pred">{check.predicate}</div>
-                    <div className="precondition-detail">{check.detail}</div>
-                  </div>
-                  <span className={`scada-tag ${check.passed ? 'ok' : 'fault'}`}>
-                    <span className="scada-led" aria-hidden="true" />
-                    <span>{check.passed ? 'CONFORME' : 'BLOQUÉ'}</span>
-                  </span>
-                </div>
-              ))}
+      <section className="panel-block">
+        <div className="panel-header">
+          <h2 ref={headingRef} tabIndex={-1} className="section-title">
+            Consigne langage naturel
+          </h2>
+          <span className={`scada-tag ${vlaCandidate.verdict === 'validated' ? 'ok' : 'fault'}`}>
+            <span className="scada-led" aria-hidden="true" />
+            <span>{vlaCandidate.verdict === 'validated' ? 'Autorisé' : 'Rejeté'}</span>
+          </span>
+        </div>
+        <div className="panel-body">
+          <form className="nl-form" onSubmit={handleSubmitNl}>
+            <label htmlFor={nlInputId} className="visually-hidden">
+              Consigne opérateur
+            </label>
+            <textarea
+              id={nlInputId}
+              rows={2}
+              required
+              data-testid="input-nl-prompt"
+              className="nl-textarea"
+              value={nlDraft}
+              onChange={(e) => setNlDraft(e.target.value)}
+              placeholder="Consigne en français ou en anglais..."
+            />
+            <div className="scenario-quick-row">
+              <button
+                type="button"
+                data-testid="btn-nl-preset-fr"
+                className="scenario-chip"
+                onClick={() => setNlDraft(NL_PRESETS[0])}
+              >
+                FR : 2 pièces TIAGo
+              </button>
+              <button
+                type="button"
+                data-testid="btn-nl-preset-en"
+                className="scenario-chip"
+                onClick={() => setNlDraft(NL_PRESETS[1])}
+              >
+                EN : 2 parts QC
+              </button>
+              <button
+                type="button"
+                data-testid="btn-nl-preset-reject"
+                className="scenario-chip"
+                onClick={() => setNlDraft(NL_PRESETS[2])}
+              >
+                Rejet convoyeur A→B
+              </button>
             </div>
-          </div>
-        </section>
-
-        <section className="panel-block">
-          <div className="panel-header">
-            <h2 className="section-title">Lot 8 / J3 — Consigne Opérateur → PlanSys2 (PDDL)</h2>
-            <span className={`scada-tag ${vlaCandidate.verdict === 'validated' ? 'ok' : 'fault'}`}>
-              <span className="scada-led" aria-hidden="true" />
-              <span>{vlaCandidate.verdict === 'validated' ? 'AUTORISÉ L1' : 'REJETÉ L1'}</span>
-            </span>
-          </div>
-          <div className="panel-body">
-            <form className="nl-form" onSubmit={handleSubmitNl}>
-              <label htmlFor={nlInputId} className="field-label">
-                Instruction opérateur (FR / EN)
-              </label>
-              <span id={nlHintId} className="step-meta nl-hint">
-                Filtrage déterministe fail-closed par l&apos;automate de supervision L1 avant envoi aux contrôleurs ROS 2.
-              </span>
-              <textarea
-                id={nlInputId}
-                aria-describedby={nlHintId}
-                rows={2}
-                required
-                data-testid="input-nl-prompt"
-                className="nl-textarea"
-                value={nlDraft}
-                onChange={(e) => setNlDraft(e.target.value)}
-                placeholder="Ex: Assemble 2 pièces avec transfert TIAGo A→B et reprise Stäubli..."
-              />
-              <div className="scenario-quick-row">
+            <div className="ctrl-actions-row">
+              <button
+                type="submit"
+                data-testid="btn-nl-submit"
+                className="action-btn primary"
+                disabled={!canCommand}
+              >
+                <span>Valider</span>
+              </button>
+              {vlaCandidate.verdict === 'validated' && vlaCandidate.steps.length > 0 && (
                 <button
                   type="button"
-                  data-testid="btn-nl-preset-fr"
-                  className="scenario-chip"
-                  onClick={() => setNlDraft(NL_PRESETS[0])}
-                >
-                  FR : 2 PCS + TIAGO A→B + TX2
-                </button>
-                <button
-                  type="button"
-                  data-testid="btn-nl-preset-en"
-                  className="scenario-chip"
-                  onClick={() => setNlDraft(NL_PRESETS[1])}
-                >
-                  EN : 2 PARTS + QC
-                </button>
-                <button
-                  type="button"
-                  data-testid="btn-nl-preset-reject"
-                  className="scenario-chip"
-                  onClick={() => setNlDraft(NL_PRESETS[2])}
-                >
-                  TEST REJET : CONVOYEUR A→B
-                </button>
-              </div>
-              <div className="ctrl-actions-row">
-                <button
-                  type="submit"
-                  data-testid="btn-nl-submit"
-                  className="action-btn primary"
+                  data-testid="btn-nl-approve"
+                  className="action-btn"
                   disabled={!canCommand}
+                  onClick={() => onApproveNl(vlaCandidate.proposalId ?? '', true)}
                 >
-                  <span>COMPILER &amp; VÉRIFIER PDDL</span>
+                  <span>Exécuter</span>
                 </button>
-                {vlaCandidate.verdict === 'validated' && vlaCandidate.steps.length > 0 && (
-                  <button
-                    type="button"
-                    data-testid="btn-nl-approve"
-                    className="action-btn"
-                    disabled={!canCommand}
-                    onClick={() => onApproveNl(vlaCandidate.proposalId ?? '', true)}
-                  >
-                    <span>▶ APPROUVER &amp; LANCER</span>
-                  </button>
-                )}
-              </div>
-            </form>
-
-            <div className="vla-box">
-              <blockquote className="vla-quote">{vlaCandidate.naturalLanguageRequest}</blockquote>
-
-              {vlaCandidate.steps.length > 0 && (
-                <ol className="pddl-list mono">
-                  {vlaCandidate.steps.map((st, idx) => (
-                    <li key={idx}>{st}</li>
-                  ))}
-                </ol>
               )}
+            </div>
+          </form>
 
-              <div className={`verdict-panel ${vlaCandidate.verdict}`}>
-                <p className="verdict-title">
-                  {vlaCandidate.verdict === 'validated'
-                    ? 'VERDICT L1 : PLAN PDDL AUTORISÉ'
-                    : 'VERDICT L1 : PLAN BLOQUÉ (FAIL-CLOSED)'}
-                </p>
-                <span>{vlaCandidate.verdictReason}</span>
-              </div>
+          <div className="vla-box">
+            {vlaCandidate.steps.length > 0 && (
+              <ol className="pddl-list mono">
+                {vlaCandidate.steps.map((st, idx) => (
+                  <li key={idx}>{st}</li>
+                ))}
+              </ol>
+            )}
+
+            <div className={`verdict-panel ${vlaCandidate.verdict}`}>
+              <span>{vlaCandidate.verdictReason}</span>
             </div>
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
+
+      <details className="panel-details">
+        <summary className="rail-details-summary">
+          Préconditions L1 ({preconditions.filter((p) => p.passed).length}/{preconditions.length})
+        </summary>
+        <div className="precondition-list">
+          {preconditions.map((check) => (
+            <div
+              key={check.id}
+              className={`precondition-item ${check.passed ? '' : 'failed'}`}
+            >
+              <div>
+                <div className="precondition-label">{check.label}</div>
+                <div className="precondition-detail">{check.detail}</div>
+              </div>
+              <span className={`scada-tag ${check.passed ? 'ok' : 'fault'}`}>
+                <span className="scada-led" aria-hidden="true" />
+                <span>{check.passed ? 'OK' : 'Bloqué'}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      </details>
     </div>
   );
 };

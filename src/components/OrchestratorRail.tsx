@@ -25,154 +25,109 @@ function orchestratorBadge(
   label: string;
 } {
   if (paused) {
-    return { cls: 'warning', label: 'PAUSE' };
+    return { cls: 'warning', label: 'Pause' };
   }
   switch (state) {
     case 'RUNNING':
-      return { cls: 'active', label: 'EN COURS' };
+      return { cls: 'active', label: 'En cours' };
     case 'VALIDATING':
-      return { cls: 'warning', label: 'VALIDATION' };
+      return { cls: 'warning', label: 'Validation' };
     case 'FAULT_LOCKED':
-      return { cls: 'fault', label: 'VERROU DÉFAUT' };
+      return { cls: 'fault', label: 'Défaut' };
     case 'IDLE':
     default:
-      return { cls: 'standby', label: 'ATTENTE' };
+      return { cls: 'standby', label: 'Prêt' };
   }
 }
 
-function stepNumberCode(status: CellSnapshot['steps'][number]['status'], index: number): string {
-  const padded = String(index).padStart(2, '0');
+function stepMarker(status: CellSnapshot['steps'][number]['status'], index: number): string {
   switch (status) {
     case 'done':
-      return `✓${padded}`;
+      return '✓';
     case 'active':
-      return `▶${padded}`;
+      return '▶';
     case 'fault':
     case 'rejected':
-      return `!${padded}`;
+      return '!';
     case 'pending':
     default:
-      return padded;
+      return String(index);
   }
 }
 
-function normalizeOwnerCode(owner: string, label: string): string {
-  const src = `${owner} ${label}`.toLowerCase();
-  if (src.includes('tiago')) return 'TIAGO';
-  if (src.includes('staubli') || src.includes('stäubli') || src.includes('tx2')) return 'TX2';
-  if (src.includes('kuka') || src.includes('kr6')) return 'KR6';
-  if (src.includes('zed') || src.includes('cam') || src.includes('vision') || src.includes('qc')) return 'ZED2';
-  if (src.includes('montrac a') || src.includes('rail a') || src.includes('navette l')) return 'MTR_A';
-  if (src.includes('montrac b') || src.includes('rail b') || src.includes('navette r')) return 'MTR_B';
-  if (src.includes('montrac')) return 'MTR';
-  if (src.includes('hc10dt') || src.includes('poste a') || src.includes('yaskawa a')) return 'HC10DT';
-  if (src.includes('hc10') || src.includes('poste b') || src.includes('yaskawa b')) return 'HC10';
-  return owner.slice(0, 7).toUpperCase() || 'SUP_L1';
-}
-
-function normalizeStationTag(raw: string): string {
+/** Raccourcit tout intitulé d'étape en 2 à 4 mots clairs sans codes PDDL ni parenthèses */
+function shortStepLabel(raw: string): string {
   const low = raw.toLowerCase();
-  if (low.includes('zed') && low.includes('a')) return 'ZED2_A';
-  if (low.includes('zed') && low.includes('b')) return 'ZED2_B';
-  if (low.includes('perception') || low.includes('vision') || low.includes('qc')) return 'ZED2_QC';
-  if (low.includes('tiago')) return 'TIAGO';
-  if (low.includes('staubli') || low.includes('stäubli') || low.includes('tx2')) return 'TX2_B';
-  if (low.includes('kuka') || low.includes('kr6')) return 'KR6_A';
-  if (low.includes('montrac_a') || low.includes('left')) return 'MTR_A';
-  if (low.includes('montrac_b') || low.includes('right')) return 'MTR_B';
-  if (low.includes('montrac')) return 'MONTRAC';
-  if (low.includes('poste_a') || low.includes('hc10dt') || low.includes('yaskawa_a')) return 'POSTE_A';
-  if (low.includes('poste_b') || low.includes('hc10') || low.includes('yaskawa_b')) return 'POSTE_B';
-  if (low.includes('safe') || low.includes('estop') || low.includes('iso') || low.includes('urgence')) return 'SÉCU';
-  if (low.includes('vla') || low.includes('pddl') || low.includes('nl')) return 'PDDL_L8';
-  return 'SUP_L1';
+  if (low.includes('précondition') || low.includes('precondition') || low.includes('vérification')) {
+    return 'Vérification sécurité';
+  }
+  if (low.includes('deliver_poste_a') || (low.includes('stock') && low.includes('poste a'))) {
+    return 'Stock → Poste A';
+  }
+  if (low.includes('transfer') || low.includes('transit') || (low.includes('tiago') && low.includes('bloc b'))) {
+    return 'Transfert TIAGo A → B';
+  }
+  if (low.includes('rework') || low.includes('reprise') || low.includes('staubli') || low.includes('stäubli')) {
+    return 'Reprise Stäubli';
+  }
+  if (low.includes('exped') || low.includes('expéd') || low.includes('ship')) {
+    return 'Expédition';
+  }
+  if ((low.includes('inspect') || low.includes('zed') || low.includes('qc') || low.includes('contrôle')) && low.includes('b')) {
+    return 'Contrôle ZED 2';
+  }
+  if (low.includes('inspect') || low.includes('zed') || low.includes('qc') || low.includes('contrôle')) {
+    return 'Contrôle Poste A';
+  }
+  if (low.includes('op1') || low.includes('assemblage') || low.includes('stage_handoff') || low.includes('poste a')) {
+    return 'Assemblage Poste A';
+  }
+  if (low.includes('op2') || low.includes('unload') || low.includes('conditionnement') || low.includes('poste b')) {
+    return 'Conditionnement Poste B';
+  }
+  if (low.includes('bleu') && low.includes('vert')) {
+    return 'Navette Bleu → Vert';
+  }
+  // Nettoyage générique : supprime parenthèses et codes techniques
+  const stripped = raw.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  const words = stripped.split(' ');
+  return words.length > 4 ? words.slice(0, 4).join(' ') : stripped || raw;
 }
 
-/**
- * Transforme tout message brut (y compris les trames JSON {"event_id":...})
- * en ligne tabulaire industrielle propre : { station, detail, time }.
- */
 export function parseStructuredEvent(ev: CellSnapshot['events'][number]): {
   time: string;
-  station: string;
   detail: string;
 } {
   let time = ev.timestamp || '--:--:--';
   const rawMsg = (ev.message ?? '').trim();
 
-  // Détection d'un objet JSON complet ou préfixé
   const braceStart = rawMsg.indexOf('{');
   const braceEnd = rawMsg.lastIndexOf('}');
   if (braceStart !== -1 && braceEnd > braceStart) {
-    const candidate = rawMsg.slice(braceStart, braceEnd + 1);
     try {
-      const parsed = JSON.parse(candidate) as Record<string, unknown>;
-      const rawStation = String(
-        parsed.station ?? parsed.station_id ?? parsed.source ?? parsed.node ?? parsed.actor ?? ''
-      );
-      const station = normalizeStationTag(rawStation || rawMsg);
-
+      const parsed = JSON.parse(rawMsg.slice(braceStart, braceEnd + 1)) as Record<string, unknown>;
       if (typeof parsed.timestamp === 'string' && parsed.timestamp.includes('T')) {
         const hhmmss = parsed.timestamp.split('T')[1]?.slice(0, 8);
         if (hhmmss) time = hhmmss;
       }
-
-      const parts: string[] = [];
-      const partId = parsed.part_id ?? parsed.workpiece_id;
-      if (partId) parts.push(`[${String(partId)}]`);
-
       const mainText =
         parsed.summary ??
         parsed.detail ??
         parsed.message ??
         parsed.action ??
         parsed.event_type ??
-        parsed.event ??
-        parsed.stage;
-      if (mainText) {
-        parts.push(String(mainText).replace(/_/g, ' '));
-      }
-
-      if (typeof parsed.conforming === 'boolean') {
-        parts.push(parsed.conforming ? 'QC=OK' : 'QC=NOK');
-      } else if (parsed.quality_status) {
-        parts.push(`QC=${String(parsed.quality_status)}`);
-      }
-
-      if (typeof parsed.orientation_deg === 'number' || typeof parsed.theta_deg === 'number') {
-        const deg = Number(parsed.orientation_deg ?? parsed.theta_deg);
-        parts.push(`θ=${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°`);
-      }
-      if (typeof parsed.height_mm === 'number' || typeof parsed.z_mm === 'number') {
-        const zmm = Number(parsed.height_mm ?? parsed.z_mm);
-        parts.push(`z=${zmm.toFixed(0)}mm`);
-      }
-      if (typeof parsed.confidence === 'number') {
-        parts.push(`conf=${Math.round(parsed.confidence * 100)}%`);
-      }
-
-      const detail = parts.join(' · ') || 'Événement traçabilité enregistré';
-      return { time, station, detail };
+        parsed.event;
+      const partTag = parsed.part_id ? `[${String(parsed.part_id)}] ` : '';
+      return {
+        time,
+        detail: `${partTag}${String(mainText ?? 'Événement').replace(/_/g, ' ')}`,
+      };
     } catch {
-      // Poursuite en analyse texte standard si accolade non-JSON
+      // ignore
     }
   }
 
-  // Extraction d'un préfixe [Station] éventuel
-  const bracketMatch = rawMsg.match(/^\[([^\]]+)\]\s*(.*)$/);
-  if (bracketMatch) {
-    return {
-      time,
-      station: normalizeStationTag(bracketMatch[1]),
-      detail: bracketMatch[2] || rawMsg,
-    };
-  }
-
-  return {
-    time,
-    station: normalizeStationTag(rawMsg),
-    detail: rawMsg,
-  };
+  return { time, detail: rawMsg };
 }
 
 export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
@@ -197,7 +152,6 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
   const batchProgressId = useId();
   const modalTitleId = useId();
 
-  // Repli light-dismiss obligatoire si HTMLDialogElement.prototype.closedBy est absent
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || 'closedBy' in HTMLDialogElement.prototype) {
@@ -242,49 +196,46 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
 
   const completedCycles = Math.max(0, snapshot.kpis.completedCycles);
   const targetCycles = Math.max(1, snapshot.kpis.targetBatchCycles);
+  const showBatchProgress = snapshot.orchestratorState === 'RUNNING' || completedCycles > 0;
 
   const activeModalQc = modalCam === 'poste_a' ? qcA : qcB;
-  const activeModalLabel =
-    modalCam === 'poste_a'
-      ? 'CAM-A1 · ZED 2 POSTE A (ASSEMBLAGE OP1)'
-      : 'CAM-B1 · ZED 2 POSTE B (CONTRÔLE QUALITÉ FINAL)';
+  const activeModalLabel = modalCam === 'poste_a' ? 'Caméra ZED 2 — Poste A' : 'Caméra ZED 2 — Poste B';
   const activeModalUrl = modalCam ? `${hmiBase}/api/camera/${modalCam}.mjpg` : '';
   const activeModalFallbackUrl = modalCam ? `${hmiBase}/api/camera/${modalCam}.jpg` : '';
 
   return (
-    <aside className="orchestrator-rail" aria-label="Conduite cellule et traçabilité">
+    <aside className="orchestrator-rail" aria-label="Commandes cellule">
+      {/* Bloc 1 : Ordre */}
       <div className="rail-section">
         <div className="rail-heading-row">
-          <h2 className="section-title">Conduite Ordre (A → TIAGo → B)</h2>
-          <span className={`scada-tag ${canCommand ? 'ok' : 'standby'}`}>
-            <span className="scada-led" aria-hidden="true" />
-            <span>{canCommand ? 'CMD ACTIVE' : 'LECTURE SEULE'}</span>
-          </span>
+          <h2 className="section-title">Ordre</h2>
+          {showBatchProgress && (
+            <span className="mono step-meta">
+              {completedCycles} / {targetCycles}
+            </span>
+          )}
         </div>
 
-        <div className="batch-progress-row">
-          <div className="batch-progress-hdr">
-            <label htmlFor={batchProgressId} className="field-label">
-              Avancement lot
+        {showBatchProgress && (
+          <div className="batch-progress-row">
+            <label htmlFor={batchProgressId} className="visually-hidden">
+              Progression lot
             </label>
-            <span className="mono step-meta">
-              {completedCycles} / {targetCycles} PCS
-            </span>
+            <progress
+              id={batchProgressId}
+              className="batch-progress"
+              max={targetCycles}
+              value={Math.min(completedCycles, targetCycles)}
+            >
+              {Math.round((Math.min(completedCycles, targetCycles) / targetCycles) * 100)} %
+            </progress>
           </div>
-          <progress
-            id={batchProgressId}
-            className="batch-progress"
-            max={targetCycles}
-            value={Math.min(completedCycles, targetCycles)}
-          >
-            {Math.round((Math.min(completedCycles, targetCycles) / targetCycles) * 100)} %
-          </progress>
-        </div>
+        )}
 
         <div className="control-grid">
           <div className="field-group">
             <label className="field-label" htmlFor={qtyId}>
-              Taille lot
+              Quantité
             </label>
             <input
               id={qtyId}
@@ -300,19 +251,19 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
           </div>
           <div className="field-group">
             <label className="field-label" htmlFor={defectId}>
-              Injection défaut
+              Défaut
             </label>
             <select
               id={defectId}
               data-testid="select-order-defect"
-              className="text-input mono"
+              className="text-input"
               value={defectIdx}
               onChange={(e) => setDefectIdx(Number(e.target.value))}
             >
-              <option value={0}>AUCUN</option>
-              <option value={1}>PIÈCE #1 NOK</option>
-              <option value={2}>PIÈCE #2 NOK</option>
-              <option value={3}>PIÈCE #3 NOK</option>
+              <option value={0}>Aucun</option>
+              <option value={1}>Pièce #1</option>
+              <option value={2}>Pièce #2</option>
+              <option value={3}>Pièce #3</option>
             </select>
           </div>
         </div>
@@ -327,7 +278,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
               checked={enableQc}
               onChange={(e) => setEnableQc(e.target.checked)}
             />
-            <span>Inspection ZED 2</span>
+            <span>QC ZED 2</span>
           </label>
           <label className="chk-item" htmlFor={reworkChkId}>
             <input
@@ -338,7 +289,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
               checked={enableRework}
               onChange={(e) => setEnableRework(e.target.checked)}
             />
-            <span>Reprise Stäubli TX2</span>
+            <span>Reprise TX2</span>
           </label>
         </div>
 
@@ -357,7 +308,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
               })
             }
           >
-            <span>▶ LANCER ORDRE</span>
+            <span>Lancer</span>
           </button>
           <button
             type="button"
@@ -366,7 +317,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
             disabled={!canCommand}
             onClick={onTogglePause}
           >
-            <span>{isPaused ? '▶ REPRENDRE' : '❚❚ PAUSE'}</span>
+            <span>{isPaused ? 'Reprendre' : 'Pause'}</span>
           </button>
           <button
             type="button"
@@ -375,66 +326,15 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
             disabled={!canCommand}
             onClick={onReset}
           >
-            <span>↺ INIT</span>
-          </button>
-        </div>
-
-        <div className="scenario-quick-row">
-          <span className="field-label">PRÉRÉGLAGES :</span>
-          <button
-            type="button"
-            className="scenario-chip"
-            disabled={!canCommand}
-            onClick={() =>
-              onStartOrder({
-                quantity: 1,
-                enable_qc: true,
-                enable_rework: true,
-                inject_defect_on_index: 0,
-                scenario: 'j2',
-              })
-            }
-          >
-            J2 TIAGO A→B
-          </button>
-          <button
-            type="button"
-            className="scenario-chip"
-            disabled={!canCommand}
-            onClick={() =>
-              onStartOrder({
-                quantity: 1,
-                enable_qc: false,
-                enable_rework: false,
-                inject_defect_on_index: 0,
-                scenario: 'j1',
-              })
-            }
-          >
-            J1 BLOC A
-          </button>
-          <button
-            type="button"
-            className="scenario-chip"
-            disabled={!canCommand}
-            onClick={() =>
-              onStartOrder({
-                quantity: 1,
-                enable_qc: false,
-                enable_rework: false,
-                inject_defect_on_index: 0,
-                scenario: 'j1_alt',
-              })
-            }
-          >
-            J1-ALT
+            <span>Reset</span>
           </button>
         </div>
       </div>
 
+      {/* Bloc 2 : Caméras ZED 2 */}
       <div className="rail-section">
         <div className="rail-heading-row">
-          <h2 className="section-title">Inspection Vision ZED 2</h2>
+          <h2 className="section-title">Caméras</h2>
           <button
             type="button"
             data-testid="btn-toggle-mjpeg"
@@ -442,21 +342,20 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
             aria-pressed={showLiveCams}
             onClick={() => setShowLiveCams((v) => !v)}
           >
-            <span>{showLiveCams ? 'MASQUER FLUX' : 'FLUX MJPEG'}</span>
+            <span>{showLiveCams ? 'Masquer' : 'Flux direct'}</span>
           </button>
         </div>
 
         <div className="qc-mini-grid">
           <div className="qc-card">
             <div className="qc-card-top">
-              <span>CAM-A1 · POSTE A</span>
+              <span>Poste A</span>
               <span
                 className={`scada-tag ${
                   qcA?.part_detected ? (qcA.conforming ? 'ok' : 'fault') : 'standby'
                 }`}
               >
-                <span className="scada-led" aria-hidden="true" />
-                <span>{qcA?.part_detected ? (qcA.conforming ? 'OK' : 'NOK') : 'PRÊT'}</span>
+                <span>{qcA?.part_detected ? (qcA.conforming ? 'OK' : 'NOK') : '—'}</span>
               </span>
             </div>
             {showLiveCams && (
@@ -469,35 +368,29 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
                   const img = e.currentTarget;
                   if (!img.src.endsWith('.jpg')) img.src = `${hmiBase}/api/camera/poste_a.jpg`;
                 }}
-                alt="Flux annoté ZED 2 Poste A"
+                alt="Caméra Poste A"
               />
             )}
-            <div className="step-meta mono">
-              {qcA?.part_detected
-                ? `θ=${(qcA.orientation_deg ?? 0).toFixed(1)}° · conf=${Math.round((qcA.confidence ?? 0) * 100)}%`
-                : snapshot.cameraA.detectedObjects[0] || ' Post-Op1 en attente'}
-            </div>
             <button
               type="button"
               data-testid="btn-zoom-cam-a"
               className="scenario-chip qc-zoom-btn"
-              aria-label="Agrandir caméra ZED 2 Poste A"
+              aria-label="Agrandir caméra Poste A"
               onClick={() => openCameraModal('poste_a')}
             >
-              <span>[ + ] VUE CAM-A1</span>
+              <span>Agrandir</span>
             </button>
           </div>
 
           <div className="qc-card">
             <div className="qc-card-top">
-              <span>CAM-B1 · QC FINAL</span>
+              <span>Poste B</span>
               <span
                 className={`scada-tag ${
                   qcB?.part_detected ? (qcB.conforming ? 'ok' : 'fault') : 'standby'
                 }`}
               >
-                <span className="scada-led" aria-hidden="true" />
-                <span>{qcB?.part_detected ? (qcB.conforming ? 'OK' : 'NOK') : 'PRÊT'}</span>
+                <span>{qcB?.part_detected ? (qcB.conforming ? 'OK' : 'NOK') : '—'}</span>
               </span>
             </div>
             {showLiveCams && (
@@ -510,93 +403,61 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
                   const img = e.currentTarget;
                   if (!img.src.endsWith('.jpg')) img.src = `${hmiBase}/api/camera/poste_b.jpg`;
                 }}
-                alt="Flux annoté ZED 2 Poste B Contrôle Qualité"
+                alt="Caméra Poste B"
               />
             )}
-            <div className="step-meta mono">
-              {qcB?.part_detected
-                ? `θ=${(qcB.orientation_deg ?? 0).toFixed(1)}° · conf=${Math.round((qcB.confidence ?? 0) * 100)}%`
-                : snapshot.cameraB.detectedObjects[0] || 'QC final en attente'}
-            </div>
             <button
               type="button"
               data-testid="btn-zoom-cam-b"
               className="scenario-chip qc-zoom-btn"
-              aria-label="Agrandir caméra ZED 2 Poste B"
+              aria-label="Agrandir caméra Poste B"
               onClick={() => openCameraModal('poste_b')}
             >
-              <span>[ + ] VUE CAM-B1</span>
+              <span>Agrandir</span>
             </button>
           </div>
         </div>
       </div>
 
-      <div className="rail-section no-pad">
+      {/* Bloc 3 : Séquence */}
+      <div className="rail-section rail-seq-block">
         <div className="rail-heading-row">
-          <h2 className="section-title">Séquence {snapshot.activeScenarioCode}</h2>
+          <h2 className="section-title">Séquence</h2>
           <span className={`scada-tag ${orch.cls}`}>
             <span className="scada-led" aria-hidden="true" />
             <span>{orch.label}</span>
           </span>
         </div>
 
-        <div className="seq-scroll">
-          <table className="seq-table" aria-label="Séquence d'opérations PlanSys2">
-            <thead>
-              <tr>
-                <th scope="col">N°</th>
-                <th scope="col">Unité</th>
-                <th scope="col">Opération</th>
-                <th scope="col">T</th>
-              </tr>
-            </thead>
-            <tbody>
-              {snapshot.steps.map((step) => (
-                <tr key={step.index} className={`seq-row ${step.status}`}>
-                  <td className="seq-num">{stepNumberCode(step.status, step.index)}</td>
-                  <td className="seq-unit">{normalizeOwnerCode(step.owner, step.label)}</td>
-                  <td className="seq-op">{step.label}</td>
-                  <td className="seq-dur">
-                    {typeof step.durationS === 'number' ? `${step.durationS.toFixed(1)}s` : '—'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ol className="minimal-step-list" role="list">
+          {snapshot.steps.map((step) => (
+            <li key={step.index} className={`minimal-step-row ${step.status}`}>
+              <span className="minimal-step-idx mono" aria-hidden="true">
+                {stepMarker(step.status, step.index)}
+              </span>
+              <span className="minimal-step-label">{shortStepLabel(step.label)}</span>
+            </li>
+          ))}
+        </ol>
       </div>
 
-      <div className="rail-section no-pad">
-        <div className="rail-heading-row">
-          <h2 className="section-title">Journal Traçabilité</h2>
-          <span className="step-meta mono">CYCLE #{snapshot.cycleNumber}</span>
-        </div>
-        <div className="log-scroll">
-          <table className="log-table" aria-label="Journal structuré des événements cellule">
-            <thead>
-              <tr>
-                <th scope="col">Heure</th>
-                <th scope="col">Poste</th>
-                <th scope="col">Événement / Mesure</th>
-              </tr>
-            </thead>
-            <tbody>
-              {snapshot.events.slice(0, 8).map((ev) => {
-                const row = parseStructuredEvent(ev);
-                return (
-                  <tr key={ev.id} className={`log-row ${ev.level}`}>
-                    <td className="log-time">{row.time}</td>
-                    <td className="log-station">{row.station}</td>
-                    <td className="log-msg">{row.detail}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {/* Journal replié par défaut */}
+      <details className="rail-details">
+        <summary className="rail-details-summary">Journal ({snapshot.events.length})</summary>
+        <ul className="minimal-log-list" role="list">
+          {snapshot.events.slice(0, 8).map((ev) => {
+            const row = parseStructuredEvent(ev);
+            return (
+              <li key={ev.id} className={`minimal-log-row ${ev.level}`}>
+                <span className="log-time">{row.time}</span>
+                <span className="log-msg">{row.detail}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </details>
 
-      {/* Fenêtre modale native <dialog closedby="any"> (sans role="dialog" ni aria-modal redondants) */}
+      {/* Fenêtre modale native <dialog closedby="any"> */}
       <dialog
         ref={dialogRef}
         closedby="any"
@@ -621,7 +482,7 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
               className="action-btn"
               autoFocus
             >
-              <span>[ ESC ] FERMER</span>
+              <span>Fermer</span>
             </button>
           </form>
         </div>
@@ -655,21 +516,16 @@ export const OrchestratorRail: React.FC<OrchestratorRailProps> = ({
                 <span>
                   {activeModalQc?.part_detected
                     ? activeModalQc.conforming
-                      ? 'CONFORME (OK)'
-                      : 'DÉFAUT DÉTECTÉ (NOK)'
-                    : 'ATTENTE ACQUISITION'}
+                      ? 'Conforme'
+                      : 'Défaut NOK'
+                    : 'En attente'}
                 </span>
               </span>
-              <span className="mono step-meta">
-                CONF={Math.round((activeModalQc?.confidence ?? 0) * 100)}% · θ=
-                {(activeModalQc?.orientation_deg ?? 0).toFixed(1)}°
-              </span>
-              <span className="step-meta">
-                {activeModalQc?.summary ||
-                  (modalCam === 'poste_a'
-                    ? snapshot.cameraA.detectedObjects.join(' · ')
-                    : snapshot.cameraB.detectedObjects.join(' · '))}
-              </span>
+              {activeModalQc?.part_detected && (
+                <span className="mono step-meta">
+                  {Math.round((activeModalQc.confidence ?? 0) * 100)} % · {(activeModalQc.orientation_deg ?? 0).toFixed(1)}°
+                </span>
+              )}
             </div>
           </div>
         )}

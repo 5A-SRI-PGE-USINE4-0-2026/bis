@@ -87,7 +87,7 @@ export const App: React.FC = () => {
     }
     return 'dark';
   });
-  const [selectedEquipment, setSelectedEquipment] = useState<EquipmentId>('tiago');
+  const [selectedEquipment, setSelectedEquipment] = useState<EquipmentId | null>(null);
   const [sourceMode, setSourceMode] = useState<TelemetrySourceMode>('rosbridge');
   const [demoScenario, setDemoScenario] = useState<DemoScenarioId>('j2-interzones');
   const [demoPaused, setDemoPaused] = useState<boolean>(false);
@@ -222,8 +222,9 @@ export const App: React.FC = () => {
   };
 
   const handleSelectEquipment = (nextId: EquipmentId) => {
-    if (nextId === selectedEquipment) return;
-    runViewTransition(() => setSelectedEquipment(nextId));
+    runViewTransition(() => {
+      setSelectedEquipment((prev) => (prev === nextId ? null : nextId));
+    });
   };
 
   const handleSaveRosbridgeUrl = (url: string) => {
@@ -235,13 +236,6 @@ export const App: React.FC = () => {
     runViewTransition(() => {
       setDemoScenario(next);
       setDemoPhase(0.08);
-      if (next === 'fault-safety') {
-        setSelectedEquipment('montrac_a');
-      } else if (next === 'j2-interzones') {
-        setSelectedEquipment('tiago');
-      } else {
-        setSelectedEquipment('yaskawa_a');
-      }
     });
   };
 
@@ -303,7 +297,6 @@ export const App: React.FC = () => {
   const canCommand = sourceMode === 'rosbridge' && connectionState === 'connected';
   const estopActive = Boolean(snapshot.safety.hardwareEstopEngaged || snapshot.safety.status === 'estop_triggered');
   const humanInZone = Boolean(snapshot.liveSim?.humanInCollabZone);
-  const envLabel = snapshot.gzSimFlag ? 'Gazebo Harmonic' : 'Plateau réel';
 
   const handleStartOrder = async (params: {
     quantity: number;
@@ -367,16 +360,10 @@ export const App: React.FC = () => {
         onToggleTheme={handleToggleTheme}
         sourceMode={sourceMode}
         connectionState={connectionState}
-        simConnected={Boolean(snapshot.simConnected)}
-        orchestratorState={snapshot.orchestratorState}
-        completedCycles={snapshot.kpis.completedCycles}
-        targetCycles={snapshot.kpis.targetBatchCycles}
-        averageCycleTimeS={snapshot.kpis.averageCycleTimeS}
         estopActive={estopActive}
         humanInZone={humanInZone}
         onToggleEstop={handleToggleEstop}
         onToggleHuman={handleToggleHuman}
-        timestamp={snapshot.timestamp}
       />
 
       <SafetyBanner safety={snapshot.safety} />
@@ -389,25 +376,11 @@ export const App: React.FC = () => {
           className="tab-panel"
           hidden={activeTab !== 'cell'}
         >
+          <h2 ref={cellHeadingRef} tabIndex={-1} className="visually-hidden">
+            Cellule Salle 315
+          </h2>
           <div className="cell-grid">
             <div className="synoptic-column">
-              <div className="synoptic-header">
-                <h2 ref={cellHeadingRef} tabIndex={-1} className="section-title">
-                  Vue CAO Métrique 1:1 — Salle 315 (Caméra Gazebo 3D · Réseaux Montrac 2.45m)
-                </h2>
-                <div className="env-strip">
-                  <span className={`scada-tag ${snapshot.gzSimFlag ? 'active' : 'ready'}`}>
-                    <span className="scada-led" aria-hidden="true" />
-                    <span>{envLabel}</span>
-                  </span>
-                  <span className="scada-tag ok">
-                    <span className="scada-led" aria-hidden="true" />
-                    <span>BAIE 3.29M · SANS CONVOYEUR A↔B</span>
-                  </span>
-                  <span className="scada-tag standby">{snapshot.activeScenarioCode}</span>
-                </div>
-              </div>
-
               <div className="synoptic-canvas-wrap">
                 <Room315Synoptic
                   snapshot={snapshot}
@@ -417,7 +390,11 @@ export const App: React.FC = () => {
                 />
               </div>
 
-              <EquipmentInspector snapshot={snapshot} selectedId={selectedEquipment} />
+              <EquipmentInspector
+                snapshot={snapshot}
+                selectedId={selectedEquipment}
+                onClose={() => setSelectedEquipment(null)}
+              />
             </div>
 
             <OrchestratorRail
@@ -472,30 +449,13 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {sourceMode === 'demo' ? (
+      {sourceMode === 'demo' && (
         <OfflinePreviewBar
           scenario={demoScenario}
           paused={demoPaused}
           onSelectScenario={handleSelectScenario}
           onTogglePause={() => setDemoPaused((p) => !p)}
         />
-      ) : (
-        connectionState !== 'connected' && (
-          <footer className="offline-bar">
-            <span>
-              Orchestrateur hors ligne ({config.rosbridgeUrl}) — lancer{' '}
-              <code className="mono">npm run orchestrator</code> ou{' '}
-              <code className="mono">ros2 launch usine40_bringup full_usine40_sim.launch.py</code>
-            </span>
-            <button
-              type="button"
-              className="scenario-chip"
-              onClick={() => setSourceMode('demo')}
-            >
-              Passer en démo locale
-            </button>
-          </footer>
-        )
       )}
     </div>
   );
