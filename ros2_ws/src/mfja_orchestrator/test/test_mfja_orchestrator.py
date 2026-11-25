@@ -307,6 +307,11 @@ class TestMfjaSupervisorAndTopology(unittest.TestCase):
         self.assertAlmostEqual(snap_pal["tiago"]["torsoLiftM"], 0.069, places=3)
         self.assertEqual(len(snap_pal["tiago"]["armJointsDeg"]), 7)
         self.assertAlmostEqual(snap_pal["tiago"]["gripperOpeningM"], 0.064, places=3)
+        self.assertIn("left", snap_pal["liveSim"]["shuttles"])
+        self.assertIn("right", snap_pal["liveSim"]["shuttles"])
+        self.assertLess(snap_pal["liveSim"]["shuttles"]["left"]["x"], -9.5)
+        self.assertLess(snap_pal["liveSim"]["shuttles"]["right"]["x"], -14.0)
+        self.assertEqual(len(snap_pal["liveSim"]["staubliJointsDeg"]), 6)
 
         topic_names = {t["topic"] for t in snap_pal["rosTopics"]}
         for required_topic in (

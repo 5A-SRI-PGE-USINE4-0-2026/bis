@@ -300,6 +300,8 @@ class TestHmiHttpServer(unittest.TestCase):
         self.assertIn('carterGaucheWalls', text)
         self.assertIn('carterDroitWalls', text)
         self.assertIn('PAL TIAGo', text)
+        self.assertIn('scrollbar-color:', text)
+        self.assertIn('toReversed()', text)
         self.assertNotIn('montracBridge', text)
         self.assertNotIn('PONT INTER-CELLULES', text)
 

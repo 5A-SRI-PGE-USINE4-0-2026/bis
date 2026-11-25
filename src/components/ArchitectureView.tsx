@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
+import { CheckCircle2, PauseCircle } from 'lucide-react';
 import type {
   CellSnapshot,
   ConnectionState,
@@ -7,6 +8,7 @@ import type {
 } from '../types/cell';
 
 interface ArchitectureViewProps {
+  headingRef?: React.RefObject<HTMLHeadingElement>;
   snapshot: CellSnapshot;
   config: RosConfig;
   sourceMode: TelemetrySourceMode;
@@ -17,6 +19,7 @@ interface ArchitectureViewProps {
 }
 
 export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
+  headingRef,
   snapshot,
   config,
   sourceMode,
@@ -26,6 +29,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
   onChangeSourceMode,
 }) => {
   const [urlDraft, setUrlDraft] = useState(config.rosbridgeUrl);
+  const urlInputId = useId();
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -39,7 +43,9 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     <div className="page-container">
       <section className="panel-block">
         <div className="panel-header">
-          <h2 className="section-title">Pont WebSocket Bidirectionnel ROS 2 (mfja_orchestrator)</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="section-title">
+            Pont WebSocket Bidirectionnel ROS 2 (mfja_orchestrator)
+          </h2>
           <span className={`state-badge ${snapshot.gzSimFlag ? 'active' : 'ready'} mono`}>
             gz_sim:={snapshot.gzSimFlag ? 'true' : 'false'} · sim_live:={snapshot.simConnected ? 'true' : 'false'}
           </span>
@@ -47,12 +53,13 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
         <div className="panel-body">
           <form className="config-form" onSubmit={handleSubmit}>
             <div className="field-group">
-              <label className="field-label" htmlFor="rosbridge-url">
+              <label className="field-label" htmlFor={urlInputId}>
                 Serveur WebSocket rosbridge v2 (`mfja_orchestrator` :9090)
               </label>
               <input
-                id="rosbridge-url"
-                type="text"
+                id={urlInputId}
+                type="url"
+                required
                 className="text-input mono"
                 value={urlDraft}
                 onChange={(e) => setUrlDraft(e.target.value)}
@@ -70,10 +77,10 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
               Mode démo
             </button>
           </form>
-          <p className="metric-label" style={{ margin: '8px 0 0 0' }}>
+          <p className="metric-label config-status-note">
             {sourceMode === 'demo'
               ? 'Relecture locale active.'
-              : `${connectionDetail} (${connectionState}) · Liaison inter-blocs exclusive : TIAGo.`}
+              : `${connectionDetail} (${connectionState}) · Liaison inter-blocs exclusive : PAL TIAGo.`}
           </p>
         </div>
       </section>
@@ -81,27 +88,44 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
       <section className="panel-block">
         <div className="panel-header">
           <h2 className="section-title">Interfaces ROS 2 &amp; Simulation connectées</h2>
-          <span className="step-meta">Télémétrie temps réel + services `/usine40/*`</span>
+          <span className="step-meta">Télémétrie boucle fermée + services `/usine40/*`</span>
         </div>
-        <div className="data-table-wrap">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-labelledby="ros-topics-caption"
+          className="data-table-wrap"
+        >
           <table className="data-table">
+            <caption id="ros-topics-caption" className="table-caption">
+              Topics de commande et retour d&apos;état ROS 2 Jazzy de la cellule Salle 315
+            </caption>
             <thead>
               <tr>
-                <th>Topic</th>
-                <th>Producteur</th>
-                <th>Hz</th>
-                <th>État</th>
+                <th scope="col">Topic</th>
+                <th scope="col">Type ROS 2</th>
+                <th scope="col">Producteur / Contrôleur</th>
+                <th scope="col">Hz</th>
+                <th scope="col">État</th>
               </tr>
             </thead>
             <tbody>
               {snapshot.rosTopics.map((item) => (
                 <tr key={item.topic}>
-                  <td className="mono">{item.topic}</td>
+                  <th scope="row" className="mono">
+                    {item.topic}
+                  </th>
+                  <td className="mono">{item.messageType}</td>
                   <td>{item.nodeOwner}</td>
                   <td className="mono">{(item.hz ?? 0).toFixed(1)}</td>
                   <td>
                     <span className={`state-badge ${item.active ? 'ok' : 'standby'}`}>
-                      {item.active ? 'Actif' : 'Inactif'}
+                      {item.active ? (
+                        <CheckCircle2 size={12} aria-hidden="true" />
+                      ) : (
+                        <PauseCircle size={12} aria-hidden="true" />
+                      )}
+                      <span>{item.active ? 'Actif' : 'Inactif'}</span>
                     </span>
                   </td>
                 </tr>

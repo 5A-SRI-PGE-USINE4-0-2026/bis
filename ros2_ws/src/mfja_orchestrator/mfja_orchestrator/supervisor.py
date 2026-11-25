@@ -102,6 +102,57 @@ def shuttle_segment_to_progress(segment: str, s: float, stations: dict[str, floa
     return round((0.06 + s_clamped * 0.68) % 1.0, 4)
 
 
+def loop_progress_to_shuttle_world_pose(
+    side: str, progress: float, speed_mm_s: int = 0, name: str | None = None
+) -> dict[str, Any]:
+    """Calcule la pose métrique (wx, wy, z, yaw) sur les boucles verticales Nord-Sud Salle 315.
+
+    Boucle Gauche (Bloc A) : centre (-10.465, -4.70), slot_1 Nord (-10.32, -3.86), slot_3 Sud (-10.61, -5.54).
+    Boucle Droite (Bloc B) : centre (-15.095, -4.70), slot_1 Nord (-14.95, -3.86), slot_3 Sud (-15.24, -5.54).
+    """
+    is_left = side.lower() == "left"
+    cx = -10.465 if is_left else -15.095
+    cy = -4.70
+    rx = 0.42
+    straight_half = 0.52
+    p = (_safe_float(progress, 0.06) % 1.0 + 1.0) % 1.0
+
+    # Paramétrisation stade vertical :
+    # p=0.06 -> haut/Nord côté intérieur (slot_1 près de Yaskawa), descente vers Sud (p=0.24..0.56 slot_3 près de KUKA/Stäubli)
+    if p <= 0.30:
+        t = p / 0.30
+        wx = cx + rx * 0.35 - t * (rx * 0.70)
+        wy = -3.86 - t * 1.68
+        yaw = -math.pi / 2.0
+    elif p <= 0.50:
+        t = (p - 0.30) / 0.20
+        ang = math.pi - t * math.pi
+        wx = cx + math.cos(ang) * rx
+        wy = (cy - straight_half) - math.sin(ang) * 0.32
+        yaw = ang - math.pi / 2.0
+    elif p <= 0.80:
+        t = (p - 0.50) / 0.30
+        wx = cx + rx * 0.85
+        wy = -5.54 + t * 1.68
+        yaw = math.pi / 2.0
+    else:
+        t = (p - 0.80) / 0.20
+        ang = t * math.pi
+        wx = cx + math.cos(ang) * rx
+        wy = (cy + straight_half) + math.sin(ang) * 0.32
+        yaw = ang + math.pi / 2.0
+
+    return {
+        "name": name or ("L1" if is_left else "R1"),
+        "x": round(wx, 4),
+        "y": round(wy, 4),
+        "z": 0.8393,
+        "yaw": round(yaw, 4),
+        "speed": round(speed_mm_s / 1000.0, 3),
+        "currentSegment": "DZI1L" if (is_left and p < 0.15) else ("DZI1R" if p < 0.15 else "LOOP"),
+    }
+
+
 @dataclass
 class StepRuntime:
     index: int
@@ -1092,14 +1143,24 @@ class CellSupervisor:
                 self.yaskawa_a_joints = _lerp_joints(JOINTS_HOME, JOINTS_TABLE, sub)
                 self.yaskawa_a_gripper = "holding" if sub > 0.5 else "open"
                 self.part_location = "yaskawa_a" if sub > 0.5 else "table_a"
+                wp_x, wp_y = _lerp(-10.12, -10.44, sub), -3.00
             else:
                 sub = (t - 0.5) * 2.0
                 self.yaskawa_a_pose = "tiago_handover"
                 self.yaskawa_a_joints = _lerp_joints(JOINTS_TABLE, JOINTS_HANDOVER, sub)
                 self.yaskawa_a_gripper = "holding" if sub < 0.8 else "open"
                 self.part_location = "yaskawa_a" if sub < 0.8 else "table_a"
+                wp_x, wp_y = _lerp(-10.44, -11.08, sub), _lerp(-3.00, -2.98, sub)
             self.tiago_progress = 0.25
-            self.tiago_action = "Accosté en poste_a_out pour prise TIAGo"
+            self.sim_tiago_world_pose = {"x": -11.66, "y": -2.98, "z": 0.0, "yaw": 0.0}
+            self.sim_active_workpiece = {
+                "part_id": f"P{self.cycle_number:02d}",
+                "stage": "OP1_POSTE_A",
+                "holder": "poste_a_out" if t >= 0.9 else ("yaskawa_hc10dt_1" if self.part_location == "yaskawa_a" else "poste_a"),
+                "quality_status": "OP1_OK",
+                "pose": {"x": round(wp_x, 3), "y": round(wp_y, 3), "z": 0.6324, "yaw": 0.0},
+            }
+            self.tiago_action = "Accosté en baie centrale poste_a (-11.66, -2.98)"
             self.yaskawa_a_action = "Assemblage Op1 & dépose point d'échange TIAGo (poste_a_out)"
 
         elif action == "yaskawa_a_place_blue":
@@ -1208,26 +1269,56 @@ class CellSupervisor:
 
         elif action == "tiago_transit_a_to_b":
             self.tiago_progress = _lerp(0.25, 0.75, t)
-            self.tiago_action = "Transport exclusif Bloc A → Bloc B (PICK_POSTE_A_DELIVER_POSTE_B)"
+            if t < 0.5:
+                u = t * 2.0
+                tx = _lerp(-11.66, -12.80, u)
+                ty = _lerp(-2.98, -3.05, u)
+                tyaw = 0.0 if u < 0.2 else math.pi
+            else:
+                u = (t - 0.5) * 2.0
+                tx = _lerp(-12.80, -13.96, u)
+                ty = _lerp(-3.05, -3.18, u)
+                tyaw = math.pi
+            self.sim_tiago_world_pose = {"x": round(tx, 3), "y": round(ty, 3), "z": 0.0, "yaw": round(tyaw, 4)}
+            gx = tx + 0.58 * math.cos(tyaw)
+            gy = ty + 0.58 * math.sin(tyaw)
+            self.sim_active_workpiece = {
+                "part_id": f"P{self.cycle_number:02d}",
+                "stage": "IN_TRANSIT_A_TO_B",
+                "holder": "tiago1",
+                "quality_status": "OP1_OK",
+                "pose": {"x": round(gx, 3), "y": round(gy, 3), "z": 0.92, "yaw": round(tyaw, 4)},
+            }
+            self.tiago_action = "Transport exclusif Bloc A → Bloc B via baie centrale (PICK_POSTE_A_DELIVER_POSTE_B)"
             self.part_location = "tiago"
             self.yaskawa_a_pose = "tiago_handover" if t < 0.15 else "home"
             self.yaskawa_a_joints = JOINTS_HANDOVER if t < 0.15 else list(JOINTS_HOME)
 
         elif action == "yaskawa_b_unload_to_table":
             self.tiago_progress = 0.75
-            self.tiago_action = "Dépose confirmée en poste_b_in — stationné au Poste B"
+            self.sim_tiago_world_pose = {"x": -13.96, "y": -3.18, "z": 0.0, "yaw": round(math.pi, 4)}
+            self.tiago_action = "Dépose confirmée en poste_b_in (-14.54, -3.18) — stationné au Poste B"
             if t < 0.5:
                 sub = t * 2.0
                 self.yaskawa_b_pose = "tiago_handover"
                 self.yaskawa_b_joints = _lerp_joints(JOINTS_HOME, JOINTS_HANDOVER, sub)
                 self.yaskawa_b_gripper = "holding" if sub > 0.5 else "open"
                 self.part_location = "yaskawa_b" if sub > 0.5 else "table_b"
+                wp_x, wp_y = _lerp(-14.54, -14.85, sub), _lerp(-3.18, -3.08, sub)
             else:
                 sub = (t - 0.5) * 2.0
                 self.yaskawa_b_pose = "table"
                 self.yaskawa_b_joints = _lerp_joints(JOINTS_HANDOVER, JOINTS_TABLE, sub)
                 self.yaskawa_b_gripper = "holding" if sub < 0.8 else "open"
                 self.part_location = "yaskawa_b" if sub < 0.8 else "table_b"
+                wp_x, wp_y = _lerp(-14.85, -15.32, sub), _lerp(-3.08, -3.00, sub)
+            self.sim_active_workpiece = {
+                "part_id": f"P{self.cycle_number:02d}",
+                "stage": "POSTE_B_QC",
+                "holder": "yaskawa_hc10_1" if self.part_location == "yaskawa_b" else "poste_b_fixture",
+                "quality_status": "CONFORMING" if t > 0.75 else "OP2_IN_PROGRESS",
+                "pose": {"x": round(wp_x, 3), "y": round(wp_y, 3), "z": 0.6324, "yaw": 0.0},
+            }
             self.yaskawa_b_action = "Prise en poste_b_in, Op2 HC10 & contrôle qualité ZED 2"
 
     def _record_cycle(self, outcome: str, note: str) -> None:
@@ -1572,6 +1663,29 @@ class CellSupervisor:
                 else "Contrôleur Yaskawa + ros_yaskawa_hc10"
             )
 
+            def _resolve_shuttle_pose(side: str, prog: float, speed_mm: int) -> dict[str, Any]:
+                raw_sh = self.sim_shuttles.get(side)
+                if raw_sh and -18.5 <= _safe_float(raw_sh.get("x", 0.0)) <= -7.0:
+                    return {
+                        "name": str(raw_sh.get("name") or ("L1" if side == "left" else "R1")),
+                        "x": round(_safe_float(raw_sh.get("x")), 4),
+                        "y": round(_safe_float(raw_sh.get("y")), 4),
+                        "z": round(_safe_float(raw_sh.get("z", 0.8393)), 4),
+                        "yaw": round(_safe_float(raw_sh.get("yaw", 0.0)), 4),
+                        "speed": round(_safe_float(raw_sh.get("speed", speed_mm / 1000.0)), 3),
+                        "currentSegment": str(raw_sh.get("current_segment") or ""),
+                    }
+                return loop_progress_to_shuttle_world_pose(
+                    side, prog, speed_mm, str((raw_sh or {}).get("name") or ("L1" if side == "left" else "R1"))
+                )
+
+            shuttle_left_pose = _resolve_shuttle_pose("left", self.montrac_a_progress, self.montrac_a_speed)
+            shuttle_right_pose = _resolve_shuttle_pose("right", self.montrac_b_progress, self.montrac_b_speed)
+            workpieces_out = (
+                [dict(w) for w in self.sim_workpieces]
+                if self.sim_workpieces
+                else ([dict(self.sim_active_workpiece)] if self.sim_active_workpiece else [])
+            )
             qc_a = self.sim_inspections.get("poste_a", {})
             qc_b = self.sim_inspections.get("poste_b", {})
             cam_a_obs = (
@@ -1832,8 +1946,13 @@ class CellSupervisor:
                     "tiagoTorsoLiftM": round(self.sim_tiago_torso_lift_m, 3),
                     "tiagoGripperM": round(self.sim_tiago_gripper_m, 4),
                     "humanWorldPose": dict(self.sim_human_world_pose),
+                    "shuttles": {
+                        "left": shuttle_left_pose,
+                        "right": shuttle_right_pose,
+                    },
+                    "staubliJointsDeg": list(self.staubli_joints[:6]),
                     "activeWorkpiece": dict(self.sim_active_workpiece),
-                    "workpieces": [dict(w) for w in self.sim_workpieces],
+                    "workpieces": workpieces_out,
                     "qcPosteA": dict(qc_a),
                     "qcPosteB": dict(qc_b),
                     "hmiHttpUrl": self.hmi_http_url,

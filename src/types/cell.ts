@@ -228,6 +228,16 @@ export interface InspectionSummary {
   summary?: string;
 }
 
+export interface ShuttleWorldPose {
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  currentSegment?: string;
+}
+
 export interface LiveSimTelemetry {
   simConnected: boolean;
   lineState: string;
@@ -241,6 +251,11 @@ export interface LiveSimTelemetry {
   tiagoTorsoLiftM?: number;
   tiagoGripperM?: number;
   humanWorldPose?: { x: number; y: number; z: number; yaw: number };
+  shuttles?: {
+    left?: ShuttleWorldPose;
+    right?: ShuttleWorldPose;
+  };
+  staubliJointsDeg?: [number, number, number, number, number, number];
   activeWorkpiece?: Record<string, unknown>;
   workpieces?: Array<Record<string, unknown>>;
   qcPosteA?: InspectionSummary;

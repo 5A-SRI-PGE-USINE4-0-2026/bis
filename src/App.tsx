@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ArchitectureView } from './components/ArchitectureView';
 import { EquipmentInspector } from './components/EquipmentInspector';
 import { OfflinePreviewBar } from './components/OfflinePreviewBar';
@@ -44,6 +45,37 @@ const FALLBACK_CONFIG: RosConfig = {
 
 const STORAGE_KEY_URL = 'mfja_ihm_rosbridge_url';
 
+const TAB_TITLES: Record<ActiveTab, string> = {
+  cell: 'Cellule Salle 315 | MFJA Usine 4.0',
+  supervisor: 'Superviseur L1 & Lot 8 | MFJA Usine 4.0',
+  ros: 'Interfaces ROS 2 | MFJA Usine 4.0',
+};
+
+function runViewTransition(mutate: () => void, after?: () => void): void {
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const docWithVt =
+    typeof document !== 'undefined'
+      ? (document as Document & {
+          startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+        })
+      : null;
+
+  if (!docWithVt?.startViewTransition || prefersReduced) {
+    mutate();
+    after?.();
+    return;
+  }
+
+  const transition = docWithVt.startViewTransition(() => {
+    flushSync(mutate);
+  });
+  transition.finished.finally(() => {
+    after?.();
+  });
+}
+
 export const App: React.FC = () => {
   const [config, setConfig] = useState<RosConfig>(FALLBACK_CONFIG);
   const [activeTab, setActiveTab] = useState<ActiveTab>('cell');
@@ -62,6 +94,9 @@ export const App: React.FC = () => {
 
   const clientRef = useRef<RosbridgeClient | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const cellHeadingRef = useRef<HTMLHeadingElement>(null);
+  const supHeadingRef = useRef<HTMLHeadingElement>(null);
+  const rosHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const notify = (text: string, kind: 'ok' | 'err' | 'info' = 'info') => {
     setToast({ kind, text });
@@ -70,6 +105,10 @@ export const App: React.FC = () => {
     }
     toastTimerRef.current = window.setTimeout(() => setToast(null), 4000);
   };
+
+  useEffect(() => {
+    document.title = TAB_TITLES[activeTab];
+  }, [activeTab]);
 
   useEffect(() => {
     let active = true;
@@ -145,21 +184,46 @@ export const App: React.FC = () => {
     };
   }, [sourceMode, config]);
 
+  const handleSelectTab = (nextTab: ActiveTab, fromKeyboard = false) => {
+    if (nextTab === activeTab) return;
+    runViewTransition(
+      () => setActiveTab(nextTab),
+      () => {
+        if (!fromKeyboard && document.activeElement === document.body) {
+          const targetHeading =
+            nextTab === 'cell'
+              ? cellHeadingRef.current
+              : nextTab === 'supervisor'
+                ? supHeadingRef.current
+                : rosHeadingRef.current;
+          targetHeading?.focus({ preventScroll: true });
+        }
+      }
+    );
+  };
+
+  const handleSelectEquipment = (nextId: EquipmentId) => {
+    if (nextId === selectedEquipment) return;
+    runViewTransition(() => setSelectedEquipment(nextId));
+  };
+
   const handleSaveRosbridgeUrl = (url: string) => {
     window.localStorage.setItem(STORAGE_KEY_URL, url);
     setConfig((prev) => ({ ...prev, rosbridgeUrl: url }));
   };
 
   const handleSelectScenario = (next: DemoScenarioId) => {
-    setDemoScenario(next);
-    setDemoPhase(0.08);
-    if (next === 'fault-safety') {
-      setSelectedEquipment('montrac_a');
-    } else if (next === 'j2-interzones') {
-      setSelectedEquipment('tiago');
-    } else {
-      setSelectedEquipment('yaskawa_a');
-    }
+    runViewTransition(() => {
+      setDemoScenario(next);
+      setDemoPhase(0.08);
+      if (next === 'fault-safety') {
+        setSelectedEquipment('montrac_a');
+      } else if (next === 'j2-interzones') {
+        setSelectedEquipment('tiago');
+      } else {
+        setSelectedEquipment('yaskawa_a');
+      }
+    });
   };
 
   const handleResultToast = (res: ServiceCallResult, fallbackOk: string) => {
@@ -273,9 +337,13 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link visually-hidden">
+        Aller au contenu principal
+      </a>
+
       <TopBar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectTab}
         sourceMode={sourceMode}
         connectionState={connectionState}
         simConnected={Boolean(snapshot.simConnected)}
@@ -288,17 +356,25 @@ export const App: React.FC = () => {
 
       <SafetyBanner safety={snapshot.safety} />
 
-      <main className="main-workspace">
-        {activeTab === 'cell' && (
+      <main id="main-content" className="main-workspace">
+        <div
+          id="panel-cell"
+          role="tabpanel"
+          aria-labelledby="tab-btn-cell"
+          className="tab-panel"
+          hidden={activeTab !== 'cell'}
+        >
           <div className="cell-grid">
             <div className="synoptic-column">
               <div className="synoptic-header">
-                <h2 className="section-title">Synoptique temps réel — Salle 315 (Bloc A ↔ TIAGo ↔ Bloc B)</h2>
+                <h2 ref={cellHeadingRef} tabIndex={-1} className="section-title">
+                  Plan métrique 1:1 — Salle 315 (Vue Gazebo 3D · PAL TIAGo A↔B)
+                </h2>
                 <div className="env-strip">
                   <span className={`state-badge ${snapshot.gzSimFlag ? 'active' : 'ready'}`}>
                     {envLabel}
                   </span>
-                  <span className="state-badge ok">Sans convoyeur A↔B</span>
+                  <span className="state-badge ok">Baie 3.29 m ouverte</span>
                   <span className="state-badge standby mono">{snapshot.activeScenarioCode}</span>
                 </div>
               </div>
@@ -307,7 +383,7 @@ export const App: React.FC = () => {
                 <Room315Synoptic
                   snapshot={snapshot}
                   selectedId={selectedEquipment}
-                  onSelectEquipment={setSelectedEquipment}
+                  onSelectEquipment={handleSelectEquipment}
                 />
               </div>
 
@@ -322,19 +398,33 @@ export const App: React.FC = () => {
               onReset={handleReset}
             />
           </div>
-        )}
+        </div>
 
-        {activeTab === 'supervisor' && (
+        <div
+          id="panel-supervisor"
+          role="tabpanel"
+          aria-labelledby="tab-btn-supervisor"
+          className="tab-panel"
+          hidden={activeTab !== 'supervisor'}
+        >
           <SupervisorView
+            headingRef={supHeadingRef}
             snapshot={snapshot}
             canCommand={canCommand}
             onParseNl={handleParseNl}
             onApproveNl={handleApproveNl}
           />
-        )}
+        </div>
 
-        {activeTab === 'ros' && (
+        <div
+          id="panel-ros"
+          role="tabpanel"
+          aria-labelledby="tab-btn-ros"
+          className="tab-panel"
+          hidden={activeTab !== 'ros'}
+        >
           <ArchitectureView
+            headingRef={rosHeadingRef}
             snapshot={snapshot}
             config={config}
             sourceMode={sourceMode}
@@ -343,11 +433,11 @@ export const App: React.FC = () => {
             onSaveRosbridgeUrl={handleSaveRosbridgeUrl}
             onChangeSourceMode={setSourceMode}
           />
-        )}
+        </div>
       </main>
 
       {toast && (
-        <div className={`toast-banner ${toast.kind}`} role="status">
+        <div className={`toast-banner ${toast.kind}`} role={toast.kind === 'err' ? 'alert' : 'status'}>
           {toast.text}
         </div>
       )}

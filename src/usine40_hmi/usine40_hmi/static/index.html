@@ -6,15 +6,19 @@
   <title>Usine 4.0 Collaborative — Tableau de Bord SCADA (MFJA Salle 315)</title>
   <style>
     :root {
+      color-scheme: dark;
+      accent-color: #38bdf8;
       --bg-app: #080d16;
       --bg-panel: #0f1726;
       --bg-card: #141f33;
       --bg-elevated: #1b2942;
       --border: #24344d;
-      --border-hi: #344c70;
+      --border-hi: #4b658c;
       --text: #e6edf7;
-      --text-muted: #8fa3bf;
-      --text-dim: #647996;
+      --text-muted: #9eb2ce;
+      --text-dim: #889db9;
+      --scrollbar-thumb: #647c99;
+      --scrollbar-track: #0b1320;
       --cyan: #38bdf8;
       --teal: #14b8a6;
       --green: #22c55e;
@@ -26,6 +30,8 @@
       --radius: 10px;
       --font-sans: 'Inter', 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
       --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      scrollbar-width: auto;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -265,10 +271,9 @@
       padding: 6px;
     }
     #room315Svg {
-      width: 100%;
-      height: auto;
+      inline-size: 100%;
+      block-size: auto;
       display: block;
-      user-select: none;
     }
     .legend-bar {
       display: flex;
@@ -680,10 +685,15 @@
     .toast.err { border-color: var(--red); background: #2c1218; color: #fecaca; }
     .toast.ok { border-color: var(--green); background: #0f291c; color: #bbf7d0; }
 
-    /* Subtle scrollbar */
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: #0a101b; }
-    ::-webkit-scrollbar-thumb { background: #263854; border-radius: 3px; }
+    /* Standard scrollbar-color declared on :root; legacy WebKit fallback isolated via @supports not */
+    @supports not (scrollbar-color: auto) {
+      * {
+        scrollbar-width: auto;
+      }
+      ::-webkit-scrollbar { width: 12px; height: 12px; }
+      ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+      ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 4px; }
+    }
   </style>
 </head>
 <body>
@@ -742,10 +752,11 @@
         </div>
         <div class="panel-body">
           <div class="synoptic-wrap">
-            <!-- Exact isotropic 58 px/m transform: sx = 7 + (wx + 18.1)*58, sy = 6 + (2.4 - wy)*58 -->
-            <svg id="room315Svg" viewBox="0 0 640 580" xmlns="http://www.w3.org/2000/svg">
+            <!-- Exact isotropic 58 px/m Gazebo 3D camera projection: sx = 16 + (-7.45 - wx)*58, sy = 18 + (wy + 6.75)*58 -->
+            <svg id="room315Svg" viewBox="0 -8 640 456" role="img" aria-labelledby="scadaSvgTitle" xmlns="http://www.w3.org/2000/svg">
+              <title id="scadaSvgTitle">Plan métrique 1:1 Salle 315 aligné sur la vue caméra Gazebo 3D</title>
               <defs>
-                <pattern id="grid58" width="58" height="58" patternUnits="userSpaceOnUse">
+                <pattern id="grid58" width="58" height="58" patternUnits="userSpaceOnUse" x="16" y="18">
                   <path d="M 58 0 L 0 0 0 58" fill="none" stroke="#162235" stroke-width="1" />
                 </pattern>
                 <filter id="glowCyan" x="-30%" y="-30%" width="160%" height="160%">
@@ -754,136 +765,123 @@
                 </filter>
               </defs>
 
-              <!-- Room 315 floor footprint: X[-17.92, -7.52] Y[-7.41, +2.45] -->
-              <rect x="0" y="0" width="640" height="580" fill="#09101c" />
-              <rect x="17" y="4" width="603" height="570" fill="url(#grid58)" stroke="#293d5a" stroke-width="2" rx="6" />
+              <!-- Room 315 floor footprint aligned 1:1 with Gazebo 3D camera (South top, North foreground bottom, East left, West right) -->
+              <rect x="0" y="-8" width="640" height="456" fill="#09101c" />
+              <rect x="16" y="10" width="610" height="428" fill="url(#grid58)" stroke="#293d5a" stroke-width="2" rx="6" />
 
-              <!-- North Collaborative Logistics Corridor Y in [-2.25, +2.20] => sy in [17.6, 275.7] -->
-              <rect x="20" y="18" width="597" height="257" fill="rgba(56, 189, 248, 0.04)" stroke="#1d3654" stroke-dasharray="6 4" stroke-width="1" />
-              <text x="320" y="34" text-anchor="middle" fill="#4f6d91" font-size="10.5" font-family="monospace" letter-spacing="1.4">
-                CORRIDOR NORD COLLABORATIF — NAVIGATION AUTONOME TIAGo (ISO/TS 15066)
+              <text x="321" y="4" text-anchor="middle" fill="#889db9" font-size="8.5" font-family="monospace">
+                MUR SUD VITRÉ (Y = -6.65m) • EST À GAUCHE → OUEST À DROITE (VUE GAZEBO 3D)
               </text>
 
-              <!-- Compass Rose -->
-              <g transform="translate(592, 540)" opacity="0.75">
-                <circle r="18" fill="#0d1728" stroke="#2c4364" stroke-width="1" />
-                <line x1="0" y1="10" x2="0" y2="-11" stroke="#38bdf8" stroke-width="1.5" />
-                <polygon points="0,-14 -3.5,-7 3.5,-7" fill="#38bdf8" />
-                <text x="0" y="-19" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-family="monospace">+Y (N)</text>
-                <text x="23" y="3" text-anchor="start" fill="#94a3b8" font-size="8" font-family="monospace">+X</text>
+              <!-- TOP-LEFT: KUKA KR6 (-10.64, -6.00) => (201.0, 61.5) -->
+              <g id="stationKuka">
+                <rect x="172" y="45" width="58" height="33" rx="5" fill="#18202c" stroke="#475569" stroke-width="1.3" />
+                <circle cx="201" cy="61.5" r="11" fill="rgba(148,163,184,0.12)" stroke="#64748b" stroke-width="1.4" />
+                <circle cx="201" cy="61.5" r="4.8" fill="#f97316" />
+                <text x="201" y="24" text-anchor="middle" fill="#cbd5e1" font-size="9">KUKA KR6 (Bloc A)</text>
               </g>
 
-              <!-- Zone d'Expédition table (-16.60, -0.80) => (94, 191.6) 0.8x0.8m = 46x46px -->
-              <g id="zoneExpedition">
-                <rect x="71" y="169" width="46" height="46" rx="4" fill="#102920" stroke="#22c55e" stroke-width="1.8" />
-                <text x="94" y="161" text-anchor="middle" fill="#86efac" font-size="10.5" font-weight="700">EXPÉDITION</text>
-                <text x="94" y="195" text-anchor="middle" fill="#4ade80" font-size="9" font-family="monospace">OUT</text>
+              <!-- TOP-RIGHT: Stäubli TX2 Rework (-15.16, -6.00) => (463.2, 61.5) -->
+              <g id="stationStaubli">
+                <rect x="430" y="45" width="66" height="33" rx="5" fill="#21192f" stroke="#7c3aed" stroke-width="1.5" />
+                <circle id="haloStaubli" cx="463" cy="61.5" r="13" fill="rgba(167,139,250,0.16)" stroke="#a78bfa" stroke-width="1.8" />
+                <circle cx="463" cy="61.5" r="5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.2" />
+                <text x="463" y="24" text-anchor="middle" fill="#ddd6fe" font-size="9.5" font-weight="700">STÄUBLI TX2 (REPRISE)</text>
               </g>
 
-              <!-- Zone de Stock table (-9.00, -0.80) => (534.8, 191.6) -->
-              <g id="zoneStock">
-                <rect x="512" y="169" width="46" height="46" rx="4" fill="#13233d" stroke="#3b82f6" stroke-width="1.8" />
-                <text x="535" y="161" text-anchor="middle" fill="#93c5fd" font-size="10.5" font-weight="700">STOCK</text>
-                <text x="535" y="195" text-anchor="middle" fill="#60a5fa" font-size="9" font-family="monospace">RAW</text>
-              </g>
-
-              <!-- Montrac Right Loop (around X=-15.1, Y=-3.86..-5.54 => sx=181, sy=369..466) -->
-              <g id="montracRightLoop">
-                <rect x="112" y="368" width="150" height="98" rx="34" fill="none" stroke="#475569" stroke-width="8" />
-                <rect x="112" y="368" width="150" height="98" rx="34" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 5" />
-                <text x="187" y="421" text-anchor="middle" fill="#64748b" font-size="9.5" font-family="monospace">BOUCLE DROITE</text>
-                <!-- DZI1R (-14.95, -3.86) => (189.7, 368.9) -->
-                <circle cx="190" cy="369" r="5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
-                <text x="190" y="359" text-anchor="middle" fill="#7dd3fc" font-size="8.5" font-family="monospace">R:slot_1</text>
-                <!-- DZI3R (-15.24, -5.54) => (172.9, 466.3) -->
-                <circle cx="173" cy="466" r="5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.2" />
-                <text x="218" y="463" text-anchor="start" fill="#fcd34d" font-size="8.5" font-family="monospace">R:slot_3</text>
-              </g>
-
-              <!-- Montrac Left Loop (around X=-10.45, Y=-3.86..-5.54 => sx=451, sy=369..466) -->
+              <!-- UPPER-MIDDLE LEFT: Vertical Montrac Bloc A Loop (-10.46, -5.54..-3.86) => sx=191, sy=88..186 -->
               <g id="montracLeftLoop">
-                <rect x="369" y="368" width="156" height="98" rx="34" fill="none" stroke="#475569" stroke-width="8" />
-                <rect x="369" y="368" width="156" height="98" rx="34" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 5" />
-                <text x="447" y="421" text-anchor="middle" fill="#64748b" font-size="9.5" font-family="monospace">BOUCLE GAUCHE</text>
-                <!-- DZI1L (-10.32, -3.86) => (458.2, 369.4) -->
-                <circle cx="458" cy="369" r="5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
-                <text x="458" y="359" text-anchor="middle" fill="#7dd3fc" font-size="8.5" font-family="monospace">L:slot_1</text>
-                <!-- DZI3L (-10.61, -5.54) => (441.4, 466.7) -->
-                <circle cx="441" cy="467" r="5" fill="#64748b" stroke="#cbd5e1" stroke-width="1" />
-                <text x="476" y="463" text-anchor="start" fill="#94a3b8" font-size="8.5" font-family="monospace">L:slot_3</text>
+                <rect x="163" y="76" width="56" height="122" rx="28" fill="none" stroke="#475569" stroke-width="8" />
+                <rect x="163" y="76" width="56" height="122" rx="28" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 5" />
+                <circle cx="199" cy="88" r="4.5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.1" />
+                <text x="155" y="91" text-anchor="end" fill="#cbd5e1" font-size="8" font-family="monospace">L:slot_3</text>
+                <circle cx="183" cy="186" r="4.5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.1" />
+                <text x="225" y="188" text-anchor="start" fill="#7dd3fc" font-size="8" font-family="monospace">L:slot_1</text>
               </g>
 
-              <!-- Carters de sécurité 2.425m (carter_gauche & carter_droit) : Nord/Extérieur/Sud fermés, ouverts sur la baie centrale X∈[-14.39,-11.10] -->
+              <!-- UPPER-MIDDLE RIGHT: Vertical Montrac Bloc B Loop (-15.10, -5.54..-3.86) => sx=459, sy=88..186 -->
+              <g id="montracRightLoop">
+                <rect x="431" y="76" width="56" height="122" rx="28" fill="none" stroke="#475569" stroke-width="8" />
+                <rect x="431" y="76" width="56" height="122" rx="28" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 5" />
+                <circle cx="468" cy="88" r="4.5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.1" />
+                <text x="494" y="91" text-anchor="start" fill="#fcd34d" font-size="8" font-family="monospace">R:slot_3</text>
+                <circle cx="451" cy="186" r="4.5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.1" />
+                <text x="424" y="188" text-anchor="end" fill="#7dd3fc" font-size="8" font-family="monospace">R:slot_1</text>
+              </g>
+
+              <!-- Carters de sécurité 2.425m (carter_gauche & carter_droit) ouverts sur la baie centrale 3.29m -->
               <g id="carterGaucheWalls">
-                <path d="M 413.2 281.8 L 484.1 281.8 L 484.1 351.4 L 515.0 351.4 L 515.0 487.5 L 477.8 487.5 L 477.8 519.6 L 377.6 519.6"
+                <path d="M 263.1 35.1 L 161.6 35.1 L 161.6 67.2 L 125.7 67.2 L 125.7 203.3 L 156.7 203.3 L 156.7 272.9 L 227.5 272.9"
                       fill="none" stroke="#64748b" stroke-width="4" stroke-linejoin="round" stroke-linecap="square" />
-                <path d="M 413.2 281.8 L 484.1 281.8 L 484.1 351.4 L 515.0 351.4 L 515.0 487.5 L 477.8 487.5 L 477.8 519.6 L 377.6 519.6"
-                      fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="6 5" opacity="0.8" />
-                <text x="512" y="346" text-anchor="end" fill="#cbd5e1" font-size="7.5" font-family="monospace">carter_gauche</text>
+                <path d="M 263.1 35.1 L 161.6 35.1 L 161.6 67.2 L 125.7 67.2 L 125.7 203.3 L 156.7 203.3 L 156.7 272.9 L 227.5 272.9"
+                      fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="6 5" opacity="0.85" />
+                <text x="122" y="138" text-anchor="end" fill="#cbd5e1" font-size="7.5" font-family="monospace">carter_gauche</text>
               </g>
               <g id="carterDroitWalls">
-                <path d="M 222.2 281.6 L 151.2 281.6 L 151.2 351.2 L 120.1 351.2 L 120.1 487.2 L 157.2 487.2 L 157.2 519.4 L 257.4 519.4"
+                <path d="M 383.3 35.3 L 484.8 35.3 L 484.8 67.5 L 520.6 67.5 L 520.6 203.5 L 489.5 203.5 L 489.5 273.1 L 418.5 273.1"
                       fill="none" stroke="#64748b" stroke-width="4" stroke-linejoin="round" stroke-linecap="square" />
-                <path d="M 222.2 281.6 L 151.2 281.6 L 151.2 351.2 L 120.1 351.2 L 120.1 487.2 L 157.2 487.2 L 157.2 519.4 L 257.4 519.4"
-                      fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="6 5" opacity="0.8" />
-                <text x="123" y="346" text-anchor="start" fill="#cbd5e1" font-size="7.5" font-family="monospace">carter_droit</text>
+                <path d="M 383.3 35.3 L 484.8 35.3 L 484.8 67.5 L 520.6 67.5 L 520.6 203.5 L 489.5 203.5 L 489.5 273.1 L 418.5 273.1"
+                      fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="6 5" opacity="0.85" />
+                <text x="525" y="138" text-anchor="start" fill="#cbd5e1" font-size="7.5" font-family="monospace">carter_droit</text>
               </g>
 
-              <!-- Liaison exclusive Bloc A <-> Bloc B par PAL TIAGo via couloir nord + baie centrale bay_center (-12.80, -3.05) -->
-              <g id="tiagoInterBlocRoute">
-                <path d="M 534.8 238.0 L 314.4 235.1 L 101.0 238.0 M 314.4 235.1 L 314.4 322.1"
-                      fill="none" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="5 4" opacity="0.65" />
-                <path d="M 414.2 318.0 L 380.5 318.0 L 314.4 322.1 L 247.1 329.6 L 213.5 329.6"
-                      fill="none" stroke="#38bdf8" stroke-width="2.1" stroke-dasharray="6 4" opacity="0.9" />
-                <circle cx="380.5" cy="318.0" r="4" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
-                <circle cx="314.4" cy="322.1" r="4" fill="#09101c" stroke="#38bdf8" stroke-width="1.5" />
-                <circle cx="247.1" cy="329.6" r="4" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
-                <text x="315" y="226" text-anchor="middle" fill="#7dd3fc" font-size="8.5" font-family="monospace" font-weight="700">LIAISON INTER-BLOCS TIAGo (BAIE CENTRALE A → B)</text>
-                <text x="315" y="421" text-anchor="middle" fill="#475569" font-size="8" font-family="monospace">RAILS A / B SÉPARÉS</text>
-              </g>
-
-              <!-- Poste B Table + Yaskawa HC10 (-15.16, -3.00) => (177.4, 319.2) -->
-              <g id="stationPosteB">
-                <rect x="148" y="286" width="70" height="54" rx="5" fill="#132238" stroke="#334d72" stroke-width="1.5" />
-                <circle id="haloPosteB" cx="177" cy="319" r="16" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-width="2" />
-                <circle cx="177" cy="319" r="6" fill="#2563eb" stroke="#bfdbfe" stroke-width="1.5" />
-                <!-- ZED 2 B badge -->
-                <rect x="195" y="295" width="18" height="10" rx="2" fill="#0f766e" stroke="#5eead4" stroke-width="1" />
-                <text x="183" y="279" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">POSTE B • HC10 (Op2 + QC)</text>
-              </g>
-
-              <!-- Poste A Table + Yaskawa HC10DT (-10.44, -3.00) => (451.5, 319.2) -->
+              <!-- LOWER-MIDDLE LEFT: Poste A Table + Yaskawa HC10DT (-10.44, -3.00) => (189.4, 235.5) -->
               <g id="stationPosteA">
-                <rect x="408" y="286" width="70" height="54" rx="5" fill="#132238" stroke="#334d72" stroke-width="1.5" />
-                <circle id="haloPosteA" cx="452" cy="319" r="16" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-width="2" />
-                <circle cx="452" cy="319" r="6" fill="#e2e8f0" stroke="#38bdf8" stroke-width="1.5" />
-                <!-- ZED 2 A badge -->
-                <rect x="416" y="295" width="18" height="10" rx="2" fill="#0f766e" stroke="#5eead4" stroke-width="1" />
-                <text x="443" y="279" text-anchor="middle" fill="#e2e8f0" font-size="10.5" font-weight="700">POSTE A • HC10DT (Op1)</text>
+                <rect x="160" y="206" width="76" height="58" rx="5" fill="#132238" stroke="#334d72" stroke-width="1.5" />
+                <circle id="haloPosteA" cx="189" cy="235.5" r="15" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-width="2" />
+                <circle cx="189" cy="235.5" r="5.5" fill="#e2e8f0" stroke="#38bdf8" stroke-width="1.5" />
+                <rect x="165" y="249" width="16" height="9" rx="2" fill="#0f766e" stroke="#5eead4" stroke-width="1" />
+                <text x="196" y="201" text-anchor="middle" fill="#e2e8f0" font-size="9.5" font-weight="700">POSTE A • HC10DT (Op1)</text>
               </g>
 
-              <!-- Stäubli TX2 Rework (-15.16, -6.00) => (177.4, 493.2) -->
-              <g id="stationStaubli">
-                <rect x="148" y="476" width="66" height="44" rx="5" fill="#21192f" stroke="#7c3aed" stroke-width="1.5" />
-                <circle id="haloStaubli" cx="177" cy="493" r="14" fill="rgba(167,139,250,0.16)" stroke="#a78bfa" stroke-width="1.8" />
-                <circle cx="177" cy="493" r="5.5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.2" />
-                <text x="181" y="534" text-anchor="middle" fill="#ddd6fe" font-size="10" font-weight="700">STÄUBLI TX2 (REPRISE)</text>
+              <!-- LOWER-MIDDLE RIGHT: Poste B Table + Yaskawa HC10 (-15.16, -3.00) => (463.2, 235.5) -->
+              <g id="stationPosteB">
+                <rect x="418" y="206" width="76" height="58" rx="5" fill="#132238" stroke="#334d72" stroke-width="1.5" />
+                <circle id="haloPosteB" cx="463" cy="235.5" r="15" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-width="2" />
+                <circle cx="463" cy="235.5" r="5.5" fill="#2563eb" stroke="#bfdbfe" stroke-width="1.5" />
+                <rect x="472" y="249" width="16" height="9" rx="2" fill="#0f766e" stroke="#5eead4" stroke-width="1" />
+                <text x="456" y="201" text-anchor="middle" fill="#e2e8f0" font-size="9.5" font-weight="700">POSTE B • HC10 (Op2 + QC)</text>
               </g>
 
-              <!-- KUKA KR6 (-10.64, -6.00) => (439.9, 493.2) -->
-              <g id="stationKuka">
-                <rect x="412" y="476" width="58" height="44" rx="5" fill="#18202c" stroke="#475569" stroke-width="1.3" />
-                <circle cx="440" cy="493" r="12" fill="rgba(148,163,184,0.12)" stroke="#64748b" stroke-width="1.4" />
-                <circle cx="440" cy="493" r="5" fill="#f97316" />
-                <text x="441" y="534" text-anchor="middle" fill="#94a3b8" font-size="9.5">KUKA KR6 (Ext.)</text>
+              <!-- FOREGROUND CORRIDOR + ISO/TS 15066 COLLABORATIVE ZONE (Bottom Center) -->
+              <rect x="150" y="284" width="352" height="98" rx="5" fill="rgba(245, 158, 11, 0.05)" stroke="rgba(245, 158, 11, 0.38)" stroke-dasharray="6 4" stroke-width="1.2" />
+              <text x="326" y="375" text-anchor="middle" fill="#fcd34d" font-size="8.5" font-family="monospace" font-weight="700">
+                COULOIR NORD &amp; ZONE COLLABORATIVE ISO/TS 15066 — NAVIGATION TIAGo
+              </text>
+
+              <!-- Liaison exclusive Bloc A <-> Bloc B par PAL TIAGo via baie centrale 3.29m -->
+              <g id="tiagoInterBlocRoute">
+                <path d="M 105.9 316.7 L 326.3 319.6 L 539.7 316.7 M 326.3 319.6 L 326.3 232.6"
+                      fill="none" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="5 4" opacity="0.7" />
+                <path d="M 226.5 236.7 L 260.2 236.7 L 326.3 232.6 L 393.6 225.1 L 427.2 225.1"
+                      fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-dasharray="6 4" opacity="0.95" />
+                <circle cx="260.2" cy="236.7" r="4" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
+                <circle cx="326.3" cy="232.6" r="4" fill="#09101c" stroke="#38bdf8" stroke-width="1.5" />
+                <circle cx="393.6" cy="225.1" r="4" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2" />
+                <text x="326" y="138" text-anchor="middle" fill="#889db9" font-size="8" font-family="monospace">RAILS A / B SÉPARÉS (AUCUN CONVOYEUR)</text>
+                <text x="326" y="218" text-anchor="middle" fill="#7dd3fc" font-size="8.2" font-family="monospace" font-weight="700">LIAISON INTER-BLOCS TIAGo (BAIE CENTRALE 3.29m)</text>
+              </g>
+
+              <!-- BOTTOM-LEFT: Zone de Stock table (-9.00, -0.80) => (105.9, 363.1) -->
+              <g id="zoneStock">
+                <rect x="82" y="341" width="48" height="44" rx="4" fill="#13233d" stroke="#3b82f6" stroke-width="1.8" />
+                <text x="106" y="398" text-anchor="middle" fill="#93c5fd" font-size="9.5" font-weight="700">STOCK</text>
+                <text x="106" y="366" text-anchor="middle" fill="#60a5fa" font-size="8.5" font-family="monospace">RAW</text>
+              </g>
+
+              <!-- BOTTOM-RIGHT: Zone d'Expédition table (-16.60, -0.80) => (546.7, 363.1) -->
+              <g id="zoneExpedition">
+                <rect x="522" y="341" width="50" height="44" rx="4" fill="#102920" stroke="#22c55e" stroke-width="1.8" />
+                <text x="547" y="398" text-anchor="middle" fill="#86efac" font-size="9.5" font-weight="700">EXPÉDITION</text>
+                <text x="547" y="366" text-anchor="middle" fill="#4ade80" font-size="8.5" font-family="monospace">OUT</text>
               </g>
 
               <!-- Dynamic Layer: Montrac Shuttles -->
-              <g id="svgShuttleLeft" transform="translate(458, 369)">
+              <g id="svgShuttleLeft" transform="translate(183, 186)">
                 <rect x="-10" y="-7" width="20" height="14" rx="3" fill="#0284c7" stroke="#e0f2fe" stroke-width="1.5" />
                 <text x="0" y="3" text-anchor="middle" fill="#ffffff" font-size="8" font-family="monospace" font-weight="700">L1</text>
               </g>
-              <g id="svgShuttleRight" transform="translate(190, 369)">
+              <g id="svgShuttleRight" transform="translate(451, 186)">
                 <rect x="-10" y="-7" width="20" height="14" rx="3" fill="#0284c7" stroke="#e0f2fe" stroke-width="1.5" />
                 <text x="0" y="3" text-anchor="middle" fill="#ffffff" font-size="8" font-family="monospace" font-weight="700">R1</text>
               </g>
@@ -892,17 +890,17 @@
               <g id="svgWorkpiecesLayer"></g>
 
               <!-- Dynamic Layer: Human Operator + ISO/TS 15066 Rings (2.2m=127.6px yellow, 1.1m=63.8px red) -->
-              <g id="svgHumanGroup" transform="translate(314.4, 29.2)">
+              <g id="svgHumanGroup" transform="translate(326.3, 414.1)">
                 <circle id="humanRingSlow" r="127.6" fill="rgba(245, 158, 11, 0.05)" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="6 4" opacity="0.25" />
                 <circle id="humanRingStop" r="63.8" fill="rgba(239, 68, 68, 0.07)" stroke="#ef4444" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.25" />
-                <circle r="11" fill="#f59e0b" stroke="#fef3c7" stroke-width="2" />
-                <text x="0" y="3.5" text-anchor="middle" fill="#1c1917" font-size="9" font-weight="800">H</text>
-                <text id="humanDistTag" x="15" y="-10" fill="#fde68a" font-size="9.5" font-family="monospace" font-weight="700">Opérateur</text>
+                <circle r="10" fill="#f59e0b" stroke="#fef3c7" stroke-width="2" />
+                <text x="0" y="3.5" text-anchor="middle" fill="#1c1917" font-size="8.5" font-weight="800">H</text>
+                <text id="humanDistTag" x="14" y="3.5" fill="#fde68a" font-size="9" font-family="monospace" font-weight="700">Opérateur</text>
               </g>
 
               <!-- Dynamic Layer: PAL Robotics TIAGo Mobile Manipulator (DiffDrive + 7-DOF + Parallel Gripper) -->
-              <g id="svgTiagoGroup" transform="translate(314.4, 214.8)" filter="url(#glowCyan)">
-                <g id="svgTiagoHeading" transform="rotate(90)">
+              <g id="svgTiagoGroup" transform="translate(326.3, 319.6)" filter="url(#glowCyan)">
+                <g id="svgTiagoHeading" transform="rotate(-90)">
                   <rect x="-6.5" y="-17.5" width="13" height="3.8" rx="1.4" fill="#09101c" stroke="#94a3b8" stroke-width="1" />
                   <rect x="-6.5" y="13.7" width="13" height="3.8" rx="1.4" fill="#09101c" stroke="#94a3b8" stroke-width="1" />
                   <circle r="15.5" fill="#0e2a47" stroke="#38bdf8" stroke-width="2.3" />
@@ -1137,11 +1135,11 @@
   <div id="toast" class="toast"></div>
 
   <script>
-    const WORLD_X_MIN = -18.1;
-    const WORLD_Y_MAX = 2.4;
+    const WORLD_X_EAST = -7.45;
+    const WORLD_Y_SOUTH = -6.75;
     const PX_PER_M = 58.0;
-    const OFFSET_X = 7.0;
-    const OFFSET_Y = 6.0;
+    const OFFSET_X = 16.0;
+    const OFFSET_Y = 18.0;
 
     const NL_PRESETS = [
       "Assemble 2 pièces et vérifie leur conformité avec 1 défaut et reprise Stäubli",
@@ -1156,9 +1154,13 @@
 
     function worldToSvg(wx, wy) {
       return {
-        x: OFFSET_X + (wx - WORLD_X_MIN) * PX_PER_M,
-        y: OFFSET_Y + (WORLD_Y_MAX - wy) * PX_PER_M
+        x: OFFSET_X + (WORLD_X_EAST - wx) * PX_PER_M,
+        y: OFFSET_Y + (wy - WORLD_Y_SOUTH) * PX_PER_M
       };
+    }
+
+    function worldYawToSvgDeg(yawRad) {
+      return Math.atan2(Math.sin(yawRad || 0), -Math.cos(yawRad || 0)) * 180 / Math.PI;
     }
 
     function escapeHtml(text) {
@@ -1312,15 +1314,15 @@
 
     function renderSynoptic(state) {
       // TIAGo
-      const tp = state.tiago_pose || { x: -12.8, y: -1.2, yaw: -1.5708 };
+      const tp = state.tiago_pose || { x: -12.8, y: -1.55, yaw: -1.5708 };
       const tSvg = worldToSvg(tp.x, tp.y);
       document.getElementById('svgTiagoGroup').setAttribute('transform', `translate(${tSvg.x.toFixed(1)}, ${tSvg.y.toFixed(1)})`);
-      const yawDeg = -(tp.yaw || 0) * 180 / Math.PI;
+      const yawDeg = worldYawToSvgDeg(tp.yaw || 0);
       document.getElementById('svgTiagoHeading').setAttribute('transform', `rotate(${yawDeg.toFixed(1)})`);
 
       // Human + ISO/TS 15066 Rings
       const hp = state.human_pose || { x: -12.8, y: 2.0 };
-      const hSvg = worldToSvg(hp.x, hp.y);
+      const hSvg = worldToSvg(hp.x, Math.min(0.08, Math.max(-6.4, hp.y)));
       document.getElementById('svgHumanGroup').setAttribute('transform', `translate(${hSvg.x.toFixed(1)}, ${hSvg.y.toFixed(1)})`);
       const humanActive = Boolean(state.safety && state.safety.human_in_collab_zone);
       document.getElementById('humanRingSlow').setAttribute('opacity', humanActive ? '0.9' : '0.18');
@@ -1372,7 +1374,7 @@
         const pSvg = worldToSvg(x, y);
         const style = workpieceColor(wp);
         const yawRad = Number(pose.yaw ?? wp.yaw ?? 0);
-        const rot = Math.abs(yawRad) > 0.01 ? (-yawRad * 180 / Math.PI) : (style.defect ? 30 : 0);
+        const rot = Math.abs(yawRad) > 0.01 ? worldYawToSvgDeg(yawRad) : (style.defect ? 30 : 0);
         const label = escapeHtml(wp.part_id || 'P');
         html += `<g transform="translate(${pSvg.x.toFixed(1)}, ${pSvg.y.toFixed(1)})">`;
         if (style.defect) {
@@ -1550,7 +1552,7 @@
         el.innerHTML = '<div style="color:var(--text-dim);">En attente d’événements de traçabilité…</div>';
         return;
       }
-      el.innerHTML = list.slice().reverse().map(ev => {
+      el.innerHTML = list.toReversed().map(ev => {
         const lvl = String(ev.level || 'INFO').toUpperCase();
         return `
           <div class="trace-item">

@@ -709,6 +709,21 @@ if HAS_RCLPY:
                 self._cli_nl_approve = None
                 self._cli_inspect = None
 
+            self._shuttle_world_poses: dict[str, dict[str, float]] = {}
+            self.create_subscription(
+                PoseStamped,
+                u.get("shuttle_left_pose_cmd", "/room_315/rails/left/shuttles/pose_cmd"),
+                lambda msg: self._on_shuttle_pose_cmd("left", msg),
+                10,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                PoseStamped,
+                u.get("shuttle_right_pose_cmd", "/room_315/rails/right/shuttles/pose_cmd"),
+                lambda msg: self._on_shuttle_pose_cmd("right", msg),
+                10,
+                callback_group=self._cb_group,
+            )
             if HAS_MFJA_RAIL:
                 self.create_subscription(
                     ShuttleState,
@@ -875,7 +890,23 @@ if HAS_RCLPY:
                 }
             )
 
+        def _on_shuttle_pose_cmd(self, side: str, msg: PoseStamped) -> None:
+            p = msg.pose.position
+            q = msg.pose.orientation
+            pose = {
+                "x": float(p.x),
+                "y": float(p.y),
+                "z": float(p.z),
+                "yaw": float(_quaternion_to_yaw(q.x, q.y, q.z, q.w)),
+            }
+            self._shuttle_world_poses[side] = pose
+            existing = dict(self.supervisor.sim_shuttles.get(side, {}))
+            existing.update(pose)
+            existing.setdefault("name", "L1" if side == "left" else "R1")
+            self.supervisor.ingest_sim_shuttle(side, existing)
+
         def _on_shuttle(self, side: str, msg: Any) -> None:
+            wp = self._shuttle_world_poses.get(side)
             self.supervisor.ingest_sim_shuttle(
                 side,
                 {
@@ -883,10 +914,10 @@ if HAS_RCLPY:
                     "mode": msg.mode,
                     "current_segment": msg.current_segment,
                     "s": msg.s,
-                    "x": msg.x,
-                    "y": msg.y,
-                    "z": msg.z,
-                    "yaw": msg.yaw,
+                    "x": wp["x"] if wp else msg.x,
+                    "y": wp["y"] if wp else msg.y,
+                    "z": wp["z"] if wp else msg.z,
+                    "yaw": wp["yaw"] if wp else msg.yaw,
                     "speed": msg.speed,
                     "reached_target_slot": msg.reached_target_slot,
                 },

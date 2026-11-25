@@ -1,4 +1,5 @@
 import React from 'react';
+import { Activity, AlertTriangle, CheckCircle2, PauseCircle, XCircle } from 'lucide-react';
 import type { CellSnapshot, EquipmentId, EquipmentStatus } from '../types/cell';
 
 interface EquipmentInspectorProps {
@@ -20,6 +21,23 @@ function statusLabel(status: EquipmentStatus): string {
       return 'Veille';
     case 'out_of_scope':
       return 'Hors J1';
+  }
+}
+
+function StatusIcon({ status }: { status: EquipmentStatus }) {
+  switch (status) {
+    case 'active':
+      return <Activity size={13} aria-hidden="true" />;
+    case 'ready':
+      return <CheckCircle2 size={13} aria-hidden="true" />;
+    case 'warning':
+      return <AlertTriangle size={13} aria-hidden="true" />;
+    case 'fault':
+      return <XCircle size={13} aria-hidden="true" />;
+    case 'standby':
+    case 'out_of_scope':
+    default:
+      return <PauseCircle size={13} aria-hidden="true" />;
   }
 }
 
@@ -55,9 +73,9 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
       const rail = selectedId === 'montrac_a' ? snapshot.montracA : snapshot.montracB;
       const station =
         rail.station === 'blue'
-          ? 'Bleu'
+          ? 'Bleu (slot_1)'
           : rail.station === 'green'
-            ? 'Vert'
+            ? 'Vert (slot_3)'
             : 'Transit';
       return {
         title: `${rail.name} (${rail.shuttleId})`,
@@ -125,23 +143,25 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
   })();
 
   return (
-    <section className="inspector-strip" aria-label="Équipement sélectionné">
-      <div className="inspector-identity">
-        <h3 className="inspector-title">{info.title}</h3>
-        <span className={`state-badge ${info.status}`}>
-          <span className="status-dot" aria-hidden="true" />
-          {statusLabel(info.status)}
-        </span>
-      </div>
+    <div className="inspector-container">
+      <section className="inspector-strip" aria-label="Équipement sélectionné">
+        <div className="inspector-identity">
+          <h3 className="inspector-title">{info.title}</h3>
+          <span className={`state-badge ${info.status}`}>
+            <StatusIcon status={info.status} />
+            <span>{statusLabel(info.status)}</span>
+          </span>
+        </div>
 
-      <div className="inspector-metrics">
-        {info.metrics.map((m) => (
-          <div className="metric-cell" key={m.label}>
-            <span className="metric-label">{m.label}</span>
-            <span className={`metric-value ${m.mono ? 'mono' : ''}`}>{m.value}</span>
-          </div>
-        ))}
-      </div>
-    </section>
+        <div className="inspector-metrics">
+          {info.metrics.map((m) => (
+            <div className="metric-cell" key={m.label}>
+              <span className="metric-label">{m.label}</span>
+              <span className={`metric-value ${m.mono ? 'mono' : ''}`}>{m.value}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
   );
 };

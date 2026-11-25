@@ -3,8 +3,10 @@ import type {
   CycleRecord,
   CycleStep,
   DemoScenarioId,
+  LiveSimTelemetry,
   PreconditionCheck,
   RosTopicMetric,
+  ShuttleWorldPose,
   SupervisorEvent,
   VlaPlanCandidate,
 } from '../types/cell';
@@ -169,6 +171,196 @@ const JOINTS_TABLE: [number, number, number, number, number, number] = [-18, 16,
 const JOINTS_BLUE: [number, number, number, number, number, number] = [24, 28, 34, -8, -62, 18];
 const JOINTS_GREEN: [number, number, number, number, number, number] = [44, 25, 38, -6, -63, 32];
 const JOINTS_HANDOVER: [number, number, number, number, number, number] = [62, 18, 40, 12, -52, 48];
+
+function demoShuttleWorldPose(
+  side: 'left' | 'right',
+  progress: number,
+  speedMmS: number,
+  name: string
+): ShuttleWorldPose {
+  const isLeft = side === 'left';
+  const cx = isLeft ? -10.465 : -15.095;
+  const cy = -4.7;
+  const rx = 0.42;
+  const straightHalf = 0.52;
+  const p = ((progress % 1) + 1) % 1;
+  let wx = cx;
+  let wy = -3.86;
+  let yaw = -Math.PI / 2;
+
+  if (p <= 0.3) {
+    const t = p / 0.3;
+    wx = cx + rx * 0.35 - t * (rx * 0.7);
+    wy = -3.86 - t * 1.68;
+    yaw = -Math.PI / 2;
+  } else if (p <= 0.5) {
+    const t = (p - 0.3) / 0.2;
+    const ang = Math.PI - t * Math.PI;
+    wx = cx + Math.cos(ang) * rx;
+    wy = cy - straightHalf - Math.sin(ang) * 0.32;
+    yaw = ang - Math.PI / 2;
+  } else if (p <= 0.8) {
+    const t = (p - 0.5) / 0.3;
+    wx = cx + rx * 0.85;
+    wy = -5.54 + t * 1.68;
+    yaw = Math.PI / 2;
+  } else {
+    const t = (p - 0.8) / 0.2;
+    const ang = t * Math.PI;
+    wx = cx + Math.cos(ang) * rx;
+    wy = cy + straightHalf + Math.sin(ang) * 0.32;
+    yaw = ang + Math.PI / 2;
+  }
+
+  return {
+    name,
+    x: Math.round(wx * 1000) / 1000,
+    y: Math.round(wy * 1000) / 1000,
+    z: 0.8393,
+    yaw: Math.round(yaw * 1000) / 1000,
+    speed: Math.round(speedMmS) / 1000,
+    currentSegment: p < 0.15 ? (isLeft ? 'DZI1L' : 'DZI1R') : 'LOOP',
+  };
+}
+
+function demoTiagoWorldPoseFromProgress(progress: number): {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+} {
+  if (progress <= 0.08) {
+    return { x: -9.0, y: -1.6, z: 0, yaw: 1.5708 };
+  }
+  if (progress <= 0.25) {
+    const t = (progress - 0.08) / 0.17;
+    return {
+      x: Math.round(lerp(-12.8, -11.66, t) * 1000) / 1000,
+      y: Math.round(lerp(-1.55, -2.98, t) * 1000) / 1000,
+      z: 0,
+      yaw: 0,
+    };
+  }
+  if (progress <= 0.5) {
+    const t = (progress - 0.25) / 0.25;
+    return {
+      x: Math.round(lerp(-11.66, -12.8, t) * 1000) / 1000,
+      y: Math.round(lerp(-2.98, -3.05, t) * 1000) / 1000,
+      z: 0,
+      yaw: t < 0.15 ? 0 : Math.PI,
+    };
+  }
+  if (progress <= 0.75) {
+    const t = (progress - 0.5) / 0.25;
+    return {
+      x: Math.round(lerp(-12.8, -13.96, t) * 1000) / 1000,
+      y: Math.round(lerp(-3.05, -3.18, t) * 1000) / 1000,
+      z: 0,
+      yaw: Math.PI,
+    };
+  }
+  return { x: -16.48, y: -1.6, z: 0, yaw: 1.5708 };
+}
+
+function buildDemoLiveSim(opts: {
+  lineState: string;
+  partLocation: CellSnapshot['partLocation'];
+  montracAProgress: number;
+  montracASpeed: number;
+  montracBProgress: number;
+  montracBSpeed: number;
+  tiagoProgress: number;
+  shuttleAName: string;
+  shuttleBName: string;
+}): LiveSimTelemetry {
+  const shLeft = demoShuttleWorldPose('left', opts.montracAProgress, opts.montracASpeed, opts.shuttleAName);
+  const shRight = demoShuttleWorldPose('right', opts.montracBProgress, opts.montracBSpeed, opts.shuttleBName);
+  const tp = demoTiagoWorldPoseFromProgress(opts.tiagoProgress);
+
+  let activePose = { x: -10.14, y: -3.0, z: 0.6324, yaw: 0 };
+  let holder = 'poste_a';
+  let stage = 'OP1_POSTE_A';
+  let qualityStatus = 'OP1_OK';
+
+  if (opts.partLocation === 'yaskawa_a') {
+    activePose = { x: -10.76, y: -2.99, z: 0.76, yaw: 0 };
+    holder = 'yaskawa_hc10dt_1';
+  } else if (opts.partLocation === 'montrac_a') {
+    activePose = { x: shLeft.x, y: shLeft.y, z: 0.91, yaw: shLeft.yaw };
+    holder = 'left_shuttle_1';
+    stage = 'MONTRAC_LEFT';
+  } else if (opts.partLocation === 'tiago') {
+    activePose = {
+      x: Math.round((tp.x + 0.58 * Math.cos(tp.yaw)) * 1000) / 1000,
+      y: Math.round((tp.y + 0.58 * Math.sin(tp.yaw)) * 1000) / 1000,
+      z: 0.92,
+      yaw: tp.yaw,
+    };
+    holder = 'tiago1';
+    stage = 'IN_TRANSIT_A_TO_B';
+  } else if (opts.partLocation === 'montrac_b') {
+    activePose = { x: shRight.x, y: shRight.y, z: 0.91, yaw: shRight.yaw };
+    holder = 'right_shuttle_1';
+    stage = 'MONTRAC_RIGHT';
+  } else if (opts.partLocation === 'yaskawa_b') {
+    activePose = { x: -14.84, y: -3.09, z: 0.76, yaw: 0 };
+    holder = 'yaskawa_hc10_1';
+    stage = 'OP2_POSTE_B';
+  } else if (opts.partLocation === 'table_b') {
+    activePose = { x: -15.32, y: -3.0, z: 0.6324, yaw: 0 };
+    holder = 'poste_b_fixture';
+    stage = 'POSTE_B_QC';
+    qualityStatus = 'CONFORMING';
+  }
+
+  const activeWp = {
+    part_id: 'P02',
+    batch_id: 'DEMO-B1',
+    stage,
+    holder,
+    quality_status: qualityStatus,
+    simulated_defect: false,
+    pose: activePose,
+  };
+
+  return {
+    simConnected: false,
+    lineState: opts.lineState,
+    paused: false,
+    activeBatchId: 'DEMO-B1',
+    humanInCollabZone: false,
+    humanDistanceM: 4.2,
+    tiagoSpeedScale: 1.0,
+    tiagoWorldPose: tp,
+    tiagoCmdVel: { linearX: opts.partLocation === 'tiago' ? 0.45 : 0.0, angularZ: 0.0 },
+    tiagoTorsoLiftM: opts.partLocation === 'tiago' ? 0.3 : 0.07,
+    tiagoGripperM: opts.partLocation === 'tiago' ? 0.0 : 0.064,
+    humanWorldPose: { x: -12.8, y: 0.22, z: 0, yaw: -1.5708 },
+    shuttles: {
+      left: shLeft,
+      right: shRight,
+    },
+    staubliJointsDeg: [0, -18, 54, 0, -36, 0],
+    activeWorkpiece: activeWp,
+    workpieces: [
+      {
+        part_id: 'P01',
+        stage: 'EXPEDITION',
+        holder: 'expedition',
+        quality_status: 'CONFORMING',
+        pose: { x: -16.48, y: -1.02, z: 0.72, yaw: 0 },
+      },
+      activeWp,
+      {
+        part_id: 'P03',
+        stage: 'RAW_STOCK',
+        holder: 'stock',
+        quality_status: 'RAW',
+        pose: { x: -9.0, y: -0.96, z: 0.72, yaw: 0 },
+      },
+    ],
+  };
+}
 
 /**
  * Génère un instantané de télémétrie réaliste pour le mode de prévisualisation hors-ligne.
@@ -462,6 +654,17 @@ export function buildDemoSnapshot(
         ],
         cycleTimeSeriesS: [28.6, 27.9, 28.4, 25.9, 28.1, 27.4, 13.0],
       },
+      liveSim: buildDemoLiveSim({
+        lineState: 'ESTOP',
+        partLocation: 'montrac_a',
+        montracAProgress: 0.14,
+        montracASpeed: 0,
+        montracBProgress: 0.06,
+        montracBSpeed: 0,
+        tiagoProgress: 0.05,
+        shuttleAName: 'N1',
+        shuttleBName: 'N2',
+      }),
       rosTopics: buildRosTopics(true, false, false),
     };
   }
@@ -773,6 +976,17 @@ export function buildDemoSnapshot(
         recentCycles: BASE_HISTORY,
         cycleTimeSeriesS: [28.6, 27.9, 28.4, 25.9, 28.1, 27.4],
       },
+      liveSim: buildDemoLiveSim({
+        lineState: showingRejected ? 'VALIDATING' : 'RUNNING',
+        partLocation: showingRejected ? 'table_a' : subPhase < 0.35 ? 'yaskawa_a' : 'montrac_a',
+        montracAProgress: shuttleLoop,
+        montracASpeed: showingRejected ? 0 : shuttleLoop < 0.23 ? 185 : 0,
+        montracBProgress: 0.06,
+        montracBSpeed: 0,
+        tiagoProgress: 0.08,
+        shuttleAName: 'N1',
+        shuttleBName: 'N2',
+      }),
       rosTopics: buildRosTopics(false, false, true),
     };
   }
@@ -1056,6 +1270,17 @@ export function buildDemoSnapshot(
         recentCycles: BASE_HISTORY,
         cycleTimeSeriesS: [35.2, 34.8, 33.9, 34.6, 34.1, 34.5],
       },
+      liveSim: buildDemoLiveSim({
+        lineState: 'RUNNING',
+        partLocation,
+        montracAProgress,
+        montracASpeed: 0,
+        montracBProgress,
+        montracBSpeed: 0,
+        tiagoProgress,
+        shuttleAName: 'L1',
+        shuttleBName: 'R1',
+      }),
       rosTopics: buildRosTopics(false, true, false),
     };
   }
@@ -1487,6 +1712,17 @@ export function buildDemoSnapshot(
       recentCycles: BASE_HISTORY,
       cycleTimeSeriesS: [28.6, 27.9, 28.4, 25.9, 28.1, 27.4],
     },
+    liveSim: buildDemoLiveSim({
+      lineState: 'RUNNING',
+      partLocation,
+      montracAProgress,
+      montracASpeed: montracSpeed,
+      montracBProgress: 0.06,
+      montracBSpeed: 0,
+      tiagoProgress: 0.5,
+      shuttleAName: 'N1',
+      shuttleBName: 'N2',
+    }),
     rosTopics: buildRosTopics(false, false, false),
   };
 }
