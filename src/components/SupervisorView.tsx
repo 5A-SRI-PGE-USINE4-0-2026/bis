@@ -1,5 +1,4 @@
 import React, { useId, useState } from 'react';
-import { CheckCircle2, Play, Sparkles, XCircle } from 'lucide-react';
 import type { CellSnapshot } from '../types/cell';
 
 interface SupervisorViewProps {
@@ -43,10 +42,10 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
 
   return (
     <div className="page-container">
-      <section className="kpi-strip four-cols" aria-label="Indicateurs clés Industrie 4.0">
+      <section className="kpi-strip four-cols" aria-label="Indicateurs de performance cellule">
         <div className="kpi-cell">
           <label htmlFor={kpiProgId} className="kpi-name">
-            Pièces / Cycles complétés
+            Lot courant (Pièces)
           </label>
           <span className="kpi-number num">
             {kpis.completedCycles} / {kpis.targetBatchCycles}
@@ -56,15 +55,15 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
           </progress>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-name">OEE / TRS</span>
+          <span className="kpi-name">TRS / OEE</span>
           <span className="kpi-number num">{oeeVal.toFixed(1)} %</span>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-name">Conformité QC ZED 2</span>
+          <span className="kpi-name">Conformité Vision ZED 2</span>
           <span className="kpi-number num">{(kpis.conformityRatePct ?? 0).toFixed(1)} %</span>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-name">Cycle moyen · Reprises TX2</span>
+          <span className="kpi-name">Temps de cycle · Reprises TX2</span>
           <span className="kpi-number num">
             {(kpis.averageCycleTimeS ?? 0).toFixed(1)} s · {kpis.partsReworked ?? 0}
           </span>
@@ -75,10 +74,13 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
         <section className="panel-block">
           <div className="panel-header">
             <h2 ref={headingRef} tabIndex={-1} className="section-title">
-              Préconditions L1 &amp; Topologie Sans Convoyeur A↔B
+              Garde-fous Superviseur L1 &amp; Topologie Sans Convoyeur A↔B
             </h2>
-            <span className="step-meta">
-              {preconditions.filter((p) => p.passed).length} / {preconditions.length} OK
+            <span className="scada-tag ok">
+              <span className="scada-led" aria-hidden="true" />
+              <span>
+                {preconditions.filter((p) => p.passed).length}/{preconditions.length} VALIDÉS
+              </span>
             </span>
           </div>
           <div className="panel-body">
@@ -93,13 +95,9 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
                     <div className="mono precondition-pred">{check.predicate}</div>
                     <div className="precondition-detail">{check.detail}</div>
                   </div>
-                  <span className={`state-badge ${check.passed ? 'ok' : 'fault'}`}>
-                    {check.passed ? (
-                      <CheckCircle2 size={13} aria-hidden="true" />
-                    ) : (
-                      <XCircle size={13} aria-hidden="true" />
-                    )}
-                    <span>{check.passed ? 'OK' : 'Bloqué'}</span>
+                  <span className={`scada-tag ${check.passed ? 'ok' : 'fault'}`}>
+                    <span className="scada-led" aria-hidden="true" />
+                    <span>{check.passed ? 'CONFORME' : 'BLOQUÉ'}</span>
                   </span>
                 </div>
               ))}
@@ -109,23 +107,19 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
 
         <section className="panel-block">
           <div className="panel-header">
-            <h2 className="section-title">Lot 8 / J3 — Langage Naturel → PlanSys2 (PDDL)</h2>
-            <span className={`state-badge ${vlaCandidate.verdict === 'validated' ? 'ok' : 'fault'}`}>
-              {vlaCandidate.verdict === 'validated' ? (
-                <CheckCircle2 size={12} aria-hidden="true" />
-              ) : (
-                <XCircle size={12} aria-hidden="true" />
-              )}
-              <span>{vlaCandidate.verdict === 'validated' ? 'Autorisé' : 'Rejeté'}</span>
+            <h2 className="section-title">Lot 8 / J3 — Consigne Opérateur → PlanSys2 (PDDL)</h2>
+            <span className={`scada-tag ${vlaCandidate.verdict === 'validated' ? 'ok' : 'fault'}`}>
+              <span className="scada-led" aria-hidden="true" />
+              <span>{vlaCandidate.verdict === 'validated' ? 'AUTORISÉ L1' : 'REJETÉ L1'}</span>
             </span>
           </div>
           <div className="panel-body">
             <form className="nl-form" onSubmit={handleSubmitNl}>
               <label htmlFor={nlInputId} className="field-label">
-                Consigne opérateur en langage naturel (FR / EN)
+                Instruction opérateur (FR / EN)
               </label>
               <span id={nlHintId} className="step-meta nl-hint">
-                Validation déterministe fail-closed par le superviseur L1 avant toute exécution robot.
+                Filtrage déterministe fail-closed par l&apos;automate de supervision L1 avant envoi aux contrôleurs ROS 2.
               </span>
               <textarea
                 id={nlInputId}
@@ -145,7 +139,7 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
                   className="scenario-chip"
                   onClick={() => setNlDraft(NL_PRESETS[0])}
                 >
-                  FR : 2 pcs + TIAGo A→B + TX2
+                  FR : 2 PCS + TIAGO A→B + TX2
                 </button>
                 <button
                   type="button"
@@ -153,7 +147,7 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
                   className="scenario-chip"
                   onClick={() => setNlDraft(NL_PRESETS[1])}
                 >
-                  EN : 2 parts + QC
+                  EN : 2 PARTS + QC
                 </button>
                 <button
                   type="button"
@@ -161,7 +155,7 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
                   className="scenario-chip"
                   onClick={() => setNlDraft(NL_PRESETS[2])}
                 >
-                  Test rejet : Convoyeur A→B
+                  TEST REJET : CONVOYEUR A→B
                 </button>
               </div>
               <div className="ctrl-actions-row">
@@ -171,8 +165,7 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
                   className="action-btn primary"
                   disabled={!canCommand}
                 >
-                  <Sparkles size={13} aria-hidden="true" />
-                  <span>Générer &amp; Valider Plan PDDL</span>
+                  <span>COMPILER &amp; VÉRIFIER PDDL</span>
                 </button>
                 {vlaCandidate.verdict === 'validated' && vlaCandidate.steps.length > 0 && (
                   <button
@@ -182,8 +175,7 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
                     disabled={!canCommand}
                     onClick={() => onApproveNl(vlaCandidate.proposalId ?? '', true)}
                   >
-                    <Play size={13} aria-hidden="true" />
-                    <span>Approuver &amp; Exécuter</span>
+                    <span>▶ APPROUVER &amp; LANCER</span>
                   </button>
                 )}
               </div>
@@ -203,8 +195,8 @@ export const SupervisorView: React.FC<SupervisorViewProps> = ({
               <div className={`verdict-panel ${vlaCandidate.verdict}`}>
                 <p className="verdict-title">
                   {vlaCandidate.verdict === 'validated'
-                    ? '✓ Validé par L1'
-                    : '✕ Rejeté par L1 (fail-closed)'}
+                    ? 'VERDICT L1 : PLAN PDDL AUTORISÉ'
+                    : 'VERDICT L1 : PLAN BLOQUÉ (FAIL-CLOSED)'}
                 </p>
                 <span>{vlaCandidate.verdictReason}</span>
               </div>

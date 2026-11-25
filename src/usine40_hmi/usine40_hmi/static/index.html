@@ -7,29 +7,29 @@
   <style>
     :root {
       color-scheme: dark;
-      accent-color: #38bdf8;
-      --bg-app: #080d16;
-      --bg-panel: #0f1726;
-      --bg-card: #141f33;
-      --bg-elevated: #1b2942;
-      --border: #24344d;
-      --border-hi: #4b658c;
-      --text: #e6edf7;
-      --text-muted: #9eb2ce;
-      --text-dim: #889db9;
-      --scrollbar-thumb: #647c99;
-      --scrollbar-track: #0b1320;
-      --cyan: #38bdf8;
-      --teal: #14b8a6;
-      --green: #22c55e;
-      --amber: #f59e0b;
-      --red: #ef4444;
+      accent-color: #5294e2;
+      --bg-app: #141517;
+      --bg-panel: #1b1c1f;
+      --bg-card: #222428;
+      --bg-elevated: #2a2d32;
+      --border: #2e3136;
+      --border-hi: #6d737e;
+      --text: #e4e6eb;
+      --text-muted: #b8bec8;
+      --text-dim: #989fa9;
+      --scrollbar-thumb: #6f7682;
+      --scrollbar-track: #16171a;
+      --cyan: #5294e2;
+      --teal: #2fb36d;
+      --green: #2fb36d;
+      --amber: #e0a82e;
+      --red: #e5534b;
       --red-deep: #b91c1c;
-      --violet: #a78bfa;
-      --blue: #3b82f6;
-      --radius: 10px;
-      --font-sans: 'Inter', 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
-      --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+      --violet: #eab308;
+      --blue: #5294e2;
+      --radius: 2px;
+      --font-sans: 'IBM Plex Sans', 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
+      --font-mono: 'IBM Plex Mono', 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
       scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
       scrollbar-width: auto;
     }
@@ -52,8 +52,8 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 10px 16px;
-      background: linear-gradient(180deg, #121d30 0%, #0d1523 100%);
+      padding: 8px 14px;
+      background: var(--bg-panel);
       border-bottom: 1px solid var(--border);
       position: sticky;
       top: 0;
@@ -65,19 +65,20 @@
       gap: 10px;
     }
     .brand-logo {
-      width: 34px;
-      height: 34px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, #0ea5e9, #14b8a6);
+      width: 32px;
+      height: 28px;
+      border-radius: 2px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-hi);
       display: grid;
       place-items: center;
-      font-weight: 800;
-      font-size: 14px;
-      color: #06101c;
-      box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 11px;
+      color: var(--text);
     }
     .brand-title h1 {
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 700;
       letter-spacing: 0.02em;
     }
@@ -90,14 +91,14 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
     }
     .pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 5px 10px;
-      border-radius: 999px;
+      padding: 4px 8px;
+      border-radius: 2px;
       background: var(--bg-card);
       border: 1px solid var(--border);
       font-family: var(--font-mono);
@@ -106,103 +107,96 @@
       white-space: nowrap;
     }
     .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
+      width: 6px;
+      height: 6px;
+      border-radius: 1px;
       background: var(--text-dim);
       display: inline-block;
     }
-    .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
-    .dot.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
-    .dot.err { background: var(--red); box-shadow: 0 0 8px var(--red); }
-    .dot.run { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+    .dot.ok { background: var(--green); }
+    .dot.warn { background: var(--amber); }
+    .dot.err { background: var(--red); }
+    .dot.run { background: var(--cyan); }
 
     .state-badge {
-      padding: 5px 12px;
-      border-radius: 6px;
+      padding: 4px 10px;
+      border-radius: 2px;
       font-family: var(--font-mono);
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.06em;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
       text-transform: uppercase;
-      border: 1px solid var(--border);
-      background: #172338;
+      border: 1px solid var(--border-hi);
+      background: var(--bg-card);
       color: var(--cyan);
     }
-    .state-badge.RUNNING { background: rgba(14, 165, 233, 0.16); border-color: var(--cyan); color: #7dd3fc; }
-    .state-badge.COMPLETED { background: rgba(34, 197, 94, 0.16); border-color: var(--green); color: #86efac; }
-    .state-badge.PAUSED { background: rgba(245, 158, 11, 0.18); border-color: var(--amber); color: #fcd34d; }
+    .state-badge.RUNNING { background: rgba(82, 148, 226, 0.14); border-color: var(--cyan); color: var(--cyan); }
+    .state-badge.COMPLETED { background: rgba(47, 179, 109, 0.14); border-color: var(--green); color: var(--green); }
+    .state-badge.PAUSED { background: rgba(224, 168, 46, 0.16); border-color: var(--amber); color: var(--amber); }
     .state-badge.ESTOP, .state-badge.FAULT {
-      background: rgba(239, 68, 68, 0.25);
+      background: rgba(229, 83, 75, 0.2);
       border-color: var(--red);
       color: #fecaca;
-      animation: pulseRed 1.2s infinite;
-    }
-    @keyframes pulseRed {
-      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
-      50% { box-shadow: 0 0 16px 3px rgba(239, 68, 68, 0.65); }
     }
 
     .topbar-actions {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
     }
     .btn {
       cursor: pointer;
       border: 1px solid var(--border-hi);
-      border-radius: 8px;
+      border-radius: 2px;
       background: var(--bg-elevated);
       color: var(--text);
-      padding: 7px 12px;
-      font-family: var(--font-sans);
-      font-size: 12px;
+      padding: 6px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
       font-weight: 600;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+      text-decoration: none;
     }
-    .btn:hover { background: #243656; border-color: var(--cyan); }
-    .btn:active { transform: translateY(1px); }
+    .btn:hover { background: #33373e; border-color: var(--cyan); }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary {
-      background: linear-gradient(135deg, #0284c7, #0ea5e9);
-      border-color: #38bdf8;
-      color: #ffffff;
+      background: var(--cyan);
+      border-color: var(--cyan);
+      color: #0f1115;
     }
-    .btn-primary:hover { background: linear-gradient(135deg, #0369a1, #0284c7); }
+    .btn-primary:hover { filter: brightness(1.08); }
     .btn-success {
-      background: linear-gradient(135deg, #15803d, #16a34a);
-      border-color: #4ade80;
-      color: #ffffff;
+      background: var(--green);
+      border-color: var(--green);
+      color: #0f1115;
     }
     .btn-warn {
-      background: rgba(245, 158, 11, 0.16);
+      background: rgba(224, 168, 46, 0.16);
+      border-color: var(--amber);
+      color: var(--amber);
+    }
+    .btn-human.active {
+      background: rgba(224, 168, 46, 0.22);
       border-color: var(--amber);
       color: #fde68a;
     }
-    .btn-human.active {
-      background: rgba(245, 158, 11, 0.28);
-      border-color: var(--amber);
-      color: #fef3c7;
-      box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
-    }
     .btn-estop {
-      background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%);
-      border: 2px solid #fca5a5;
+      background: #b91c1c;
+      border: 2px solid #eab308;
       color: #ffffff;
-      font-weight: 800;
-      letter-spacing: 0.05em;
-      padding: 8px 16px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 6px 12px;
       text-transform: uppercase;
-      box-shadow: 0 0 14px rgba(220, 38, 38, 0.45);
     }
-    .btn-estop:hover { background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%); border-color: #ffffff; }
+    .btn-estop:hover { background: #dc2626; }
     .btn-estop.latched {
-      background: linear-gradient(180deg, #ef4444 0%, #7f1d1d 100%);
-      animation: pulseRed 1s infinite;
+      background: #eab308;
+      border-color: #dc2626;
+      color: #141517;
     }
 
     /* Main 3-column Industrial Grid */
@@ -789,40 +783,72 @@
                 <text x="463" y="24" text-anchor="middle" fill="#ddd6fe" font-size="9.5" font-weight="700">STÄUBLI TX2 (REPRISE)</text>
               </g>
 
-              <!-- UPPER-MIDDLE LEFT: Vertical Montrac Bloc A Loop (-10.46, -5.54..-3.86) => sx=191, sy=88..186 -->
+              <!-- UPPER-MIDDLE LEFT: Réseau CAO Montrac Bloc A (2.16m × 1.72m, 2 bypass + nez A23 + 4 emplacements DZI1L..DZI4L) -->
               <g id="montracLeftLoop">
-                <rect x="163" y="76" width="56" height="122" rx="28" fill="none" stroke="#475569" stroke-width="8" />
-                <rect x="163" y="76" width="56" height="122" rx="28" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 5" />
-                <circle cx="199" cy="88" r="4.5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.1" />
-                <text x="155" y="91" text-anchor="end" fill="#cbd5e1" font-size="8" font-family="monospace">L:slot_3</text>
-                <circle cx="183" cy="186" r="4.5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.1" />
-                <text x="225" y="188" text-anchor="start" fill="#7dd3fc" font-size="8" font-family="monospace">L:slot_1</text>
+                <!-- Branches internes A34I & A12I -->
+                <path d="M 154 120.4 L 238 120.4 M 154 153.1 L 238 153.1" fill="none" stroke="#463f34" stroke-width="4.2" />
+                <path d="M 154 120.4 L 238 120.4 M 154 153.1 L 238 153.1" fill="none" stroke="#d4a74a" stroke-width="1.3" />
+                <!-- Périmètre extérieur + nez intérieur A23 -->
+                <path d="M 147.8 96 Q 147.8 88 158 88 L 228 88 Q 238.8 88 238.8 98 L 238.8 114 Q 238.8 120.4 246 120.4 L 261 120.4 Q 271.5 120.4 271.5 131 L 271.5 142 Q 271.5 153.1 261 153.1 L 246 153.1 Q 238.8 153.1 238.8 160 L 238.8 176 Q 238.8 185.4 228 185.4 L 158 185.4 Q 147.8 185.4 147.8 176 Z"
+                      fill="none" stroke="#3a404a" stroke-width="5.6" stroke-linejoin="round" />
+                <path d="M 147.8 96 Q 147.8 88 158 88 L 228 88 Q 238.8 88 238.8 98 L 238.8 114 Q 238.8 120.4 246 120.4 L 261 120.4 Q 271.5 120.4 271.5 131 L 271.5 142 Q 271.5 153.1 261 153.1 L 246 153.1 Q 238.8 153.1 238.8 160 L 238.8 176 Q 238.8 185.4 228 185.4 L 158 185.4 Q 147.8 185.4 147.8 176 Z"
+                      fill="none" stroke="#b0b8c4" stroke-width="1.6" stroke-linejoin="round" />
+                <!-- Aiguillages 3 positions A1..A4 -->
+                <rect x="150.6" y="150.1" width="6" height="6" fill="#eab308" stroke="#0f1115" stroke-width="0.9" />
+                <rect x="235.4" y="155.4" width="6" height="6" fill="#eab308" stroke="#0f1115" stroke-width="0.9" />
+                <rect x="235.6" y="112.4" width="6" height="6" fill="#eab308" stroke="#0f1115" stroke-width="0.9" />
+                <rect x="150.6" y="117.5" width="6" height="6" fill="#eab308" stroke="#0f1115" stroke-width="0.9" />
+                <!-- 4 emplacements DZI1L..DZI4L -->
+                <rect x="168" y="84" width="8" height="8" rx="1" fill="#dc2626" stroke="#0f1115" stroke-width="1" />
+                <text x="167" y="81" text-anchor="end" fill="#e4e6eb" font-size="7" font-family="monospace">DZI4L</text>
+                <rect x="195.2" y="84" width="8" height="8" rx="1" fill="#d97706" stroke="#0f1115" stroke-width="1" />
+                <text x="205" y="81" text-anchor="start" fill="#e4e6eb" font-size="7" font-family="monospace">DZI3L·KUKA</text>
+                <rect x="178.5" y="181.3" width="8" height="8" rx="1" fill="#2563eb" stroke="#0f1115" stroke-width="1" />
+                <text x="184" y="177" text-anchor="end" fill="#e4e6eb" font-size="7" font-family="monospace">DZI1L·Bleu</text>
+                <rect x="206.3" y="181.4" width="8" height="8" rx="1" fill="#16a34a" stroke="#0f1115" stroke-width="1" />
+                <text x="205" y="177" text-anchor="start" fill="#e4e6eb" font-size="7" font-family="monospace">DZI2L·Vert</text>
               </g>
 
-              <!-- UPPER-MIDDLE RIGHT: Vertical Montrac Bloc B Loop (-15.10, -5.54..-3.86) => sx=459, sy=88..186 -->
+              <!-- UPPER-MIDDLE RIGHT: Réseau CAO Montrac Bloc B (2.16m × 1.72m, 2 bypass + nez A14 + 4 emplacements DZI1R..DZI4R) -->
               <g id="montracRightLoop">
-                <rect x="431" y="76" width="56" height="122" rx="28" fill="none" stroke="#475569" stroke-width="8" />
-                <rect x="431" y="76" width="56" height="122" rx="28" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 5" />
-                <circle cx="468" cy="88" r="4.5" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.1" />
-                <text x="494" y="91" text-anchor="start" fill="#fcd34d" font-size="8" font-family="monospace">R:slot_3</text>
-                <circle cx="451" cy="186" r="4.5" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.1" />
-                <text x="424" y="188" text-anchor="end" fill="#7dd3fc" font-size="8" font-family="monospace">R:slot_1</text>
+                <!-- Branches internes A34I & A12I -->
+                <path d="M 412.5 120.8 L 497 120.8 M 412.5 153.4 L 497 153.4" fill="none" stroke="#463f34" stroke-width="4.2" />
+                <path d="M 412.5 120.8 L 497 120.8 M 412.5 153.4 L 497 153.4" fill="none" stroke="#d4a74a" stroke-width="1.3" />
+                <!-- Périmètre extérieur + nez intérieur A14 -->
+                <path d="M 505.3 96 Q 505.3 88.4 495 88.4 L 423 88.4 Q 412.5 88.4 412.5 98 L 412.5 114 Q 412.5 120.7 405 120.7 L 390 120.7 Q 379.2 120.7 379.2 131 L 379.2 142 Q 379.2 153.4 390 153.4 L 405 153.4 Q 412.5 153.4 412.5 160 L 412.5 176 Q 412.5 185.9 423 185.9 L 495 185.9 Q 505.3 185.9 505.3 176 Z"
+                      fill="none" stroke="#3a404a" stroke-width="5.6" stroke-linejoin="round" />
+                <path d="M 505.3 96 Q 505.3 88.4 495 88.4 L 423 88.4 Q 412.5 88.4 412.5 98 L 412.5 114 Q 412.5 120.7 405 120.7 L 390 120.7 Q 379.2 120.7 379.2 131 L 379.2 142 Q 379.2 153.4 390 153.4 L 405 153.4 Q 412.5 153.4 412.5 160 L 412.5 176 Q 412.5 185.9 423 185.9 L 495 185.9 Q 505.3 185.9 505.3 176 Z"
+                      fill="none" stroke="#b0b8c4" stroke-width="1.6" stroke-linejoin="round" />
+                <!-- Aiguillages 3 positions A1..A4 -->
+                <rect x="409.3" y="155.4" width="6" height="6" fill="#eab308" stroke="#0f1115" stroke-width="0.9" />
+                <rect x="494.2" y="150.1" width="6" height="6" fill="#eab308" stroke="#0f1115" stroke-width="0.9" />
+                <rect x="494.2" y="117.7" width="6" height="6" fill="#eab308" stroke="#0f1115" stroke-width="0.9" />
+                <rect x="409.4" y="112.2" width="6" height="6" fill="#eab308" stroke="#0f1115" stroke-width="0.9" />
+                <!-- 4 emplacements DZI1R..DZI4R -->
+                <rect x="436.6" y="84.4" width="8" height="8" rx="1" fill="#dc2626" stroke="#0f1115" stroke-width="1" />
+                <text x="436" y="81" text-anchor="end" fill="#e4e6eb" font-size="7" font-family="monospace">DZI4R</text>
+                <rect x="463.5" y="84.4" width="8" height="8" rx="1" fill="#d97706" stroke="#0f1115" stroke-width="1" />
+                <text x="474" y="81" text-anchor="start" fill="#e4e6eb" font-size="7" font-family="monospace">DZI3R·TX2</text>
+                <rect x="447" y="181.9" width="8" height="8" rx="1" fill="#2563eb" stroke="#0f1115" stroke-width="1" />
+                <text x="452" y="177" text-anchor="end" fill="#e4e6eb" font-size="7" font-family="monospace">DZI1R·Bleu</text>
+                <rect x="474.8" y="181.9" width="8" height="8" rx="1" fill="#16a34a" stroke="#0f1115" stroke-width="1" />
+                <text x="474" y="177" text-anchor="start" fill="#e4e6eb" font-size="7" font-family="monospace">DZI2R·Vert</text>
               </g>
 
-              <!-- Carters de sécurité 2.425m (carter_gauche & carter_droit) ouverts sur la baie centrale 3.29m -->
+              <!-- Cloisons architecturales double-trait 2.425m (carter_gauche & carter_droit) -->
               <g id="carterGaucheWalls">
                 <path d="M 263.1 35.1 L 161.6 35.1 L 161.6 67.2 L 125.7 67.2 L 125.7 203.3 L 156.7 203.3 L 156.7 272.9 L 227.5 272.9"
-                      fill="none" stroke="#64748b" stroke-width="4" stroke-linejoin="round" stroke-linecap="square" />
+                      fill="none" stroke="#5b6370" stroke-width="4.2" stroke-linejoin="miter" stroke-linecap="square" />
                 <path d="M 263.1 35.1 L 161.6 35.1 L 161.6 67.2 L 125.7 67.2 L 125.7 203.3 L 156.7 203.3 L 156.7 272.9 L 227.5 272.9"
-                      fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="6 5" opacity="0.85" />
-                <text x="122" y="138" text-anchor="end" fill="#cbd5e1" font-size="7.5" font-family="monospace">carter_gauche</text>
+                      fill="none" stroke="#aeb6c2" stroke-width="1.3" stroke-linejoin="miter" stroke-linecap="square" />
+                <text x="121" y="138" text-anchor="end" fill="#c2c8d2" font-size="7.5" font-family="monospace">carter_gauche</text>
               </g>
               <g id="carterDroitWalls">
                 <path d="M 383.3 35.3 L 484.8 35.3 L 484.8 67.5 L 520.6 67.5 L 520.6 203.5 L 489.5 203.5 L 489.5 273.1 L 418.5 273.1"
-                      fill="none" stroke="#64748b" stroke-width="4" stroke-linejoin="round" stroke-linecap="square" />
+                      fill="none" stroke="#5b6370" stroke-width="4.2" stroke-linejoin="miter" stroke-linecap="square" />
                 <path d="M 383.3 35.3 L 484.8 35.3 L 484.8 67.5 L 520.6 67.5 L 520.6 203.5 L 489.5 203.5 L 489.5 273.1 L 418.5 273.1"
-                      fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="6 5" opacity="0.85" />
-                <text x="525" y="138" text-anchor="start" fill="#cbd5e1" font-size="7.5" font-family="monospace">carter_droit</text>
+                      fill="none" stroke="#aeb6c2" stroke-width="1.3" stroke-linejoin="miter" stroke-linecap="square" />
+                <text x="526" y="138" text-anchor="start" fill="#c2c8d2" font-size="7.5" font-family="monospace">carter_droit</text>
               </g>
 
               <!-- LOWER-MIDDLE LEFT: Poste A Table + Yaskawa HC10DT (-10.44, -3.00) => (189.4, 235.5) -->

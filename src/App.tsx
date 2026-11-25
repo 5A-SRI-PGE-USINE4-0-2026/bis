@@ -7,7 +7,7 @@ import { OrchestratorRail } from './components/OrchestratorRail';
 import { Room315Synoptic } from './components/Room315Synoptic';
 import { SafetyBanner } from './components/SafetyBanner';
 import { SupervisorView } from './components/SupervisorView';
-import { TopBar, type ActiveTab } from './components/TopBar';
+import { TopBar, type ActiveTab, type UiTheme } from './components/TopBar';
 import { buildDemoSnapshot } from './services/demoTelemetry';
 import { RosbridgeClient, type ServiceCallResult } from './services/rosbridgeClient';
 import type {
@@ -44,6 +44,7 @@ const FALLBACK_CONFIG: RosConfig = {
 };
 
 const STORAGE_KEY_URL = 'mfja_ihm_rosbridge_url';
+const STORAGE_KEY_THEME = 'mfja_ihm_theme';
 
 const TAB_TITLES: Record<ActiveTab, string> = {
   cell: 'Cellule Salle 315 | MFJA Usine 4.0',
@@ -79,6 +80,13 @@ function runViewTransition(mutate: () => void, after?: () => void): void {
 export const App: React.FC = () => {
   const [config, setConfig] = useState<RosConfig>(FALLBACK_CONFIG);
   const [activeTab, setActiveTab] = useState<ActiveTab>('cell');
+  const [theme, setTheme] = useState<UiTheme>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem(STORAGE_KEY_THEME);
+      if (saved === 'light' || saved === 'dark') return saved;
+    }
+    return 'dark';
+  });
   const [selectedEquipment, setSelectedEquipment] = useState<EquipmentId>('tiago');
   const [sourceMode, setSourceMode] = useState<TelemetrySourceMode>('rosbridge');
   const [demoScenario, setDemoScenario] = useState<DemoScenarioId>('j2-interzones');
@@ -109,6 +117,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.title = TAB_TITLES[activeTab];
   }, [activeTab]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem(STORAGE_KEY_THEME, theme);
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    runViewTransition(() => {
+      setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    });
+  };
 
   useEffect(() => {
     let active = true;
@@ -344,9 +363,15 @@ export const App: React.FC = () => {
       <TopBar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
         sourceMode={sourceMode}
         connectionState={connectionState}
         simConnected={Boolean(snapshot.simConnected)}
+        orchestratorState={snapshot.orchestratorState}
+        completedCycles={snapshot.kpis.completedCycles}
+        targetCycles={snapshot.kpis.targetBatchCycles}
+        averageCycleTimeS={snapshot.kpis.averageCycleTimeS}
         estopActive={estopActive}
         humanInZone={humanInZone}
         onToggleEstop={handleToggleEstop}
@@ -368,14 +393,18 @@ export const App: React.FC = () => {
             <div className="synoptic-column">
               <div className="synoptic-header">
                 <h2 ref={cellHeadingRef} tabIndex={-1} className="section-title">
-                  Plan métrique 1:1 — Salle 315 (Vue Gazebo 3D · PAL TIAGo A↔B)
+                  Vue CAO Métrique 1:1 — Salle 315 (Caméra Gazebo 3D · Réseaux Montrac 2.45m)
                 </h2>
                 <div className="env-strip">
-                  <span className={`state-badge ${snapshot.gzSimFlag ? 'active' : 'ready'}`}>
-                    {envLabel}
+                  <span className={`scada-tag ${snapshot.gzSimFlag ? 'active' : 'ready'}`}>
+                    <span className="scada-led" aria-hidden="true" />
+                    <span>{envLabel}</span>
                   </span>
-                  <span className="state-badge ok">Baie 3.29 m ouverte</span>
-                  <span className="state-badge standby mono">{snapshot.activeScenarioCode}</span>
+                  <span className="scada-tag ok">
+                    <span className="scada-led" aria-hidden="true" />
+                    <span>BAIE 3.29M · SANS CONVOYEUR A↔B</span>
+                  </span>
+                  <span className="scada-tag standby">{snapshot.activeScenarioCode}</span>
                 </div>
               </div>
 
@@ -384,6 +413,7 @@ export const App: React.FC = () => {
                   snapshot={snapshot}
                   selectedId={selectedEquipment}
                   onSelectEquipment={handleSelectEquipment}
+                  theme={theme}
                 />
               </div>
 

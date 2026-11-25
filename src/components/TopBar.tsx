@@ -1,27 +1,25 @@
 import React, { useRef } from 'react';
-import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  Cpu,
-  OctagonAlert,
-  Radio,
-  ShieldCheck,
-  UserCheck,
-  WifiOff,
-  Zap,
-  type LucideIcon,
-} from 'lucide-react';
-import type { ConnectionState, TelemetrySourceMode } from '../types/cell';
+import type {
+  CellSnapshot,
+  ConnectionState,
+  TelemetrySourceMode,
+} from '../types/cell';
 
 export type ActiveTab = 'cell' | 'supervisor' | 'ros';
+export type UiTheme = 'dark' | 'light';
 
 interface TopBarProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab, fromKeyboard?: boolean) => void;
+  theme: UiTheme;
+  onToggleTheme: () => void;
   sourceMode: TelemetrySourceMode;
   connectionState: ConnectionState;
   simConnected: boolean;
+  orchestratorState: CellSnapshot['orchestratorState'];
+  completedCycles: number;
+  targetCycles: number;
+  averageCycleTimeS: number;
   estopActive: boolean;
   humanInZone: boolean;
   onToggleEstop: () => void;
@@ -31,28 +29,34 @@ interface TopBarProps {
 
 const TAB_ITEMS: ReadonlyArray<{
   id: ActiveTab;
+  code: string;
   btnId: string;
   testId: string;
   label: string;
-  Icon: LucideIcon;
 }> = [
-  { id: 'cell', btnId: 'tab-btn-cell', testId: 'tab-cell', label: 'Cellule', Icon: Activity },
+  { id: 'cell', code: '01', btnId: 'tab-btn-cell', testId: 'tab-cell', label: 'Cellule' },
   {
     id: 'supervisor',
+    code: '02',
     btnId: 'tab-btn-supervisor',
     testId: 'tab-supervisor',
-    label: 'Superviseur & L8',
-    Icon: ShieldCheck,
+    label: 'Superviseur L1/L8',
   },
-  { id: 'ros', btnId: 'tab-btn-ros', testId: 'tab-ros', label: 'ROS 2', Icon: Cpu },
+  { id: 'ros', code: '03', btnId: 'tab-btn-ros', testId: 'tab-ros', label: 'Bus ROS 2' },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
   activeTab,
   onSelectTab,
+  theme,
+  onToggleTheme,
   sourceMode,
   connectionState,
   simConnected,
+  orchestratorState,
+  completedCycles,
+  targetCycles,
+  averageCycleTimeS,
   estopActive,
   humanInZone,
   onToggleEstop,
@@ -61,23 +65,42 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  const sourcePillClass =
+  const sourceTagClass =
     sourceMode === 'demo'
-      ? 'source-pill demo'
+      ? 'scada-tag active'
       : connectionState === 'connected'
-        ? 'source-pill live'
-        : 'source-pill error';
+        ? 'scada-tag ok'
+        : 'scada-tag fault';
 
-  const sourceLabel =
+  const sourceCode =
     sourceMode === 'demo'
-      ? 'Démo locale'
+      ? 'DÉMO LOCALE'
       : connectionState === 'connected'
         ? simConnected
-          ? 'Simulation ROS 2 Live'
-          : 'Orchestrateur connecté'
+          ? 'LIVE ROS 2 · 20Hz'
+          : 'ORCH :9090'
         : connectionState === 'connecting'
-          ? 'Connexion...'
-          : 'Orchestrateur hors ligne';
+          ? 'CONNEXION...'
+          : 'HORS LIGNE';
+
+  const cellStateLabel = estopActive
+    ? 'VERROU AU'
+    : orchestratorState === 'RUNNING'
+      ? 'EN COURS'
+      : orchestratorState === 'VALIDATING'
+        ? 'VALIDATION'
+        : orchestratorState === 'FAULT_LOCKED'
+          ? 'DÉFAUT'
+          : 'NOMINAL';
+
+  const cellStateTone =
+    estopActive || orchestratorState === 'FAULT_LOCKED'
+      ? 'var(--signal-fault)'
+      : orchestratorState === 'RUNNING'
+        ? 'var(--accent-control)'
+        : orchestratorState === 'VALIDATING'
+          ? 'var(--signal-shuttle)'
+          : 'var(--signal-ok)';
 
   const canCommand = sourceMode === 'rosbridge' && connectionState === 'connected';
 
@@ -110,11 +133,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header className="top-bar">
       <div className="brand-block">
-        <h1 className="brand-title">Salle 315 MFJA · Usine 4.0</h1>
-        <span className="readonly-tag">
-          <Zap size={13} aria-hidden="true" />
-          Lien A↔B : PAL TIAGo exclusif
-        </span>
+        <span className="brand-code">MFJA·315</span>
+        <h1 className="brand-title">Cellule Usine 4.0</h1>
+        <span className="brand-sub">LIEN A↔B : PAL TIAGo</span>
       </div>
 
       <div
@@ -125,7 +146,6 @@ export const TopBar: React.FC<TopBarProps> = ({
       >
         {TAB_ITEMS.map((item, idx) => {
           const isSelected = activeTab === item.id;
-          const IconComp = item.Icon;
           return (
             <button
               key={item.id}
@@ -144,14 +164,56 @@ export const TopBar: React.FC<TopBarProps> = ({
                 onSelectTab(item.id, false);
               }}
             >
-              <IconComp size={15} aria-hidden="true" />
+              <span className="tab-idx" aria-hidden="true">
+                {item.code}
+              </span>
               <span>{item.label}</span>
             </button>
           );
         })}
       </div>
 
+      <div className="top-telemetry-strip" aria-label="Synthèse d'état cellule">
+        <div className="top-readout-cell">
+          <span className="top-readout-lbl">ÉTAT</span>
+          <span className="top-readout-val" style={{ color: cellStateTone }}>
+            <span className="scada-led" aria-hidden="true" />
+            {cellStateLabel}
+          </span>
+        </div>
+        <div className="top-readout-cell">
+          <span className="top-readout-lbl">LOT</span>
+          <span className="top-readout-val">
+            {completedCycles}/{Math.max(1, targetCycles)} PCS
+          </span>
+        </div>
+        <div className="top-readout-cell">
+          <span className="top-readout-lbl">CADENCE</span>
+          <span className="top-readout-val">{(averageCycleTimeS || 0).toFixed(1)} s/pc</span>
+        </div>
+        <div className="top-readout-cell">
+          <span className="top-readout-lbl">HORLOGE</span>
+          <span className="top-readout-val">{timestamp}</span>
+        </div>
+      </div>
+
       <div className="top-status-cluster">
+        <span className={sourceTagClass}>
+          <span className="scada-led" aria-hidden="true" />
+          <span>{sourceCode}</span>
+        </span>
+
+        <button
+          type="button"
+          data-testid="btn-theme-toggle"
+          className="top-ctrl-btn"
+          aria-pressed={theme === 'light'}
+          onClick={onToggleTheme}
+          title="Basculer entre thème Graphite sombre et papier d'ingénierie clair ISA-101"
+        >
+          <span>{theme === 'dark' ? 'CLAIR ISA-101' : 'GRAPHITE'}</span>
+        </button>
+
         <button
           type="button"
           data-testid="btn-human-toggle"
@@ -160,8 +222,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           aria-pressed={humanInZone}
           onClick={onToggleHuman}
         >
-          {humanInZone ? <AlertTriangle size={13} aria-hidden="true" /> : <UserCheck size={13} aria-hidden="true" />}
-          <span>Opérateur : {humanInZone ? 'EN ZONE' : 'ABSENT'}</span>
+          <span>OPÉRATEUR : {humanInZone ? 'EN ZONE' : 'HORS ZONE'}</span>
         </button>
 
         <button
@@ -172,21 +233,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           aria-pressed={estopActive}
           onClick={onToggleEstop}
         >
-          <OctagonAlert size={13} aria-hidden="true" />
-          <span>{estopActive ? 'DÉVERROUILLER E-STOP' : "ARRÊT D'URGENCE"}</span>
+          <span>{estopActive ? 'RÉARMER AU' : "ARRÊT D'URGENCE"}</span>
         </button>
-
-        <span className={sourcePillClass}>
-          {sourceMode === 'demo' ? (
-            <Radio size={13} aria-hidden="true" />
-          ) : connectionState === 'connected' ? (
-            <CheckCircle2 size={13} aria-hidden="true" />
-          ) : (
-            <WifiOff size={13} aria-hidden="true" />
-          )}
-          <span>{sourceLabel}</span>
-        </span>
-        <span className="clock-readout mono">{timestamp}</span>
       </div>
     </header>
   );

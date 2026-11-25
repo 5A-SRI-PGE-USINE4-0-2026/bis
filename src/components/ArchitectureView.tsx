@@ -1,5 +1,4 @@
 import React, { useId, useState } from 'react';
-import { CheckCircle2, PauseCircle } from 'lucide-react';
 import type {
   CellSnapshot,
   ConnectionState,
@@ -44,17 +43,20 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
       <section className="panel-block">
         <div className="panel-header">
           <h2 ref={headingRef} tabIndex={-1} className="section-title">
-            Pont WebSocket Bidirectionnel ROS 2 (mfja_orchestrator)
+            Passerelle WebSocket ROS 2 (`mfja_orchestrator` · Protocole rosbridge v2)
           </h2>
-          <span className={`state-badge ${snapshot.gzSimFlag ? 'active' : 'ready'} mono`}>
-            gz_sim:={snapshot.gzSimFlag ? 'true' : 'false'} · sim_live:={snapshot.simConnected ? 'true' : 'false'}
+          <span className={`scada-tag ${snapshot.gzSimFlag ? 'active' : 'ready'}`}>
+            <span className="scada-led" aria-hidden="true" />
+            <span>
+              GZ_SIM={snapshot.gzSimFlag ? 'TRUE' : 'FALSE'} · LIVE={snapshot.simConnected ? 'TRUE' : 'FALSE'}
+            </span>
           </span>
         </div>
         <div className="panel-body">
           <form className="config-form" onSubmit={handleSubmit}>
             <div className="field-group">
               <label className="field-label" htmlFor={urlInputId}>
-                Serveur WebSocket rosbridge v2 (`mfja_orchestrator` :9090)
+                Endpoint WebSocket (`ws://host:9090`)
               </label>
               <input
                 id={urlInputId}
@@ -67,28 +69,28 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
               />
             </div>
             <button type="submit" className="action-btn primary">
-              Connecter
+              CONNECTER
             </button>
             <button
               type="button"
               className="action-btn"
               onClick={() => onChangeSourceMode('demo')}
             >
-              Mode démo
+              MODE DÉMO
             </button>
           </form>
           <p className="metric-label config-status-note">
             {sourceMode === 'demo'
-              ? 'Relecture locale active.'
-              : `${connectionDetail} (${connectionState}) · Liaison inter-blocs exclusive : PAL TIAGo.`}
+              ? 'RELECTURE LOCALE ACTIVE (AUCUNE ÉMISSION ROS 2).'
+              : `${connectionDetail.toUpperCase()} (${connectionState.toUpperCase()}) · TRANSFERT A↔B EXCLUSIF : PAL TIAGo.`}
           </p>
         </div>
       </section>
 
       <section className="panel-block">
         <div className="panel-header">
-          <h2 className="section-title">Interfaces ROS 2 &amp; Simulation connectées</h2>
-          <span className="step-meta">Télémétrie boucle fermée + services `/usine40/*`</span>
+          <h2 className="section-title">Table d&apos;état du Bus ROS 2 Jazzy</h2>
+          <span className="step-meta mono">TOPICS DE COMMANDE &amp; RETOUR D&apos;ÉTAT</span>
         </div>
         <div
           tabIndex={0}
@@ -98,14 +100,14 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
         >
           <table className="data-table">
             <caption id="ros-topics-caption" className="table-caption">
-              Topics de commande et retour d&apos;état ROS 2 Jazzy de la cellule Salle 315
+              Topics de commande et télémétrie ROS 2 de la cellule Salle 315 MFJA
             </caption>
             <thead>
               <tr>
-                <th scope="col">Topic</th>
-                <th scope="col">Type ROS 2</th>
-                <th scope="col">Producteur / Contrôleur</th>
-                <th scope="col">Hz</th>
+                <th scope="col">Topic ROS 2</th>
+                <th scope="col">Type Message</th>
+                <th scope="col">Nœud Producteur / Contrôleur</th>
+                <th scope="col">Cadence (Hz)</th>
                 <th scope="col">État</th>
               </tr>
             </thead>
@@ -116,16 +118,12 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                     {item.topic}
                   </th>
                   <td className="mono">{item.messageType}</td>
-                  <td>{item.nodeOwner}</td>
+                  <td className="mono">{item.nodeOwner}</td>
                   <td className="mono">{(item.hz ?? 0).toFixed(1)}</td>
                   <td>
-                    <span className={`state-badge ${item.active ? 'ok' : 'standby'}`}>
-                      {item.active ? (
-                        <CheckCircle2 size={12} aria-hidden="true" />
-                      ) : (
-                        <PauseCircle size={12} aria-hidden="true" />
-                      )}
-                      <span>{item.active ? 'Actif' : 'Inactif'}</span>
+                    <span className={`scada-tag ${item.active ? 'ok' : 'standby'}`}>
+                      <span className="scada-led" aria-hidden="true" />
+                      <span>{item.active ? 'ACTIF' : 'VEILLE'}</span>
                     </span>
                   </td>
                 </tr>

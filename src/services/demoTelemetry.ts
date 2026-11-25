@@ -10,6 +10,7 @@ import type {
   SupervisorEvent,
   VlaPlanCandidate,
 } from '../types/cell';
+import { sampleMontracShuttlePose } from '../data/room315CadGeometry';
 
 function formatClock(offsetSeconds = 0): string {
   const d = new Date(Date.now() + offsetSeconds * 1000);
@@ -178,49 +179,7 @@ function demoShuttleWorldPose(
   speedMmS: number,
   name: string
 ): ShuttleWorldPose {
-  const isLeft = side === 'left';
-  const cx = isLeft ? -10.465 : -15.095;
-  const cy = -4.7;
-  const rx = 0.42;
-  const straightHalf = 0.52;
-  const p = ((progress % 1) + 1) % 1;
-  let wx = cx;
-  let wy = -3.86;
-  let yaw = -Math.PI / 2;
-
-  if (p <= 0.3) {
-    const t = p / 0.3;
-    wx = cx + rx * 0.35 - t * (rx * 0.7);
-    wy = -3.86 - t * 1.68;
-    yaw = -Math.PI / 2;
-  } else if (p <= 0.5) {
-    const t = (p - 0.3) / 0.2;
-    const ang = Math.PI - t * Math.PI;
-    wx = cx + Math.cos(ang) * rx;
-    wy = cy - straightHalf - Math.sin(ang) * 0.32;
-    yaw = ang - Math.PI / 2;
-  } else if (p <= 0.8) {
-    const t = (p - 0.5) / 0.3;
-    wx = cx + rx * 0.85;
-    wy = -5.54 + t * 1.68;
-    yaw = Math.PI / 2;
-  } else {
-    const t = (p - 0.8) / 0.2;
-    const ang = t * Math.PI;
-    wx = cx + Math.cos(ang) * rx;
-    wy = cy + straightHalf + Math.sin(ang) * 0.32;
-    yaw = ang + Math.PI / 2;
-  }
-
-  return {
-    name,
-    x: Math.round(wx * 1000) / 1000,
-    y: Math.round(wy * 1000) / 1000,
-    z: 0.8393,
-    yaw: Math.round(yaw * 1000) / 1000,
-    speed: Math.round(speedMmS) / 1000,
-    currentSegment: p < 0.15 ? (isLeft ? 'DZI1L' : 'DZI1R') : 'LOOP',
-  };
+  return sampleMontracShuttlePose(side, progress, name, Math.round(speedMmS) / 1000);
 }
 
 function demoTiagoWorldPoseFromProgress(progress: number): {

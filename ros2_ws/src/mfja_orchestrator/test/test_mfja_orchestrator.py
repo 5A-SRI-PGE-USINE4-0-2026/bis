@@ -490,5 +490,46 @@ class TestBidirectionalWebSocketBridge(unittest.TestCase):
             sock.close()
 
 
+    def test_cad_montrac_slots_and_structured_traceability(self) -> None:
+        from mfja_orchestrator.supervisor import loop_progress_to_shuttle_world_pose
+
+        l_dzi1 = loop_progress_to_shuttle_world_pose("left", 0.06)
+        l_dzi2 = loop_progress_to_shuttle_world_pose("left", 0.24)
+        l_dzi3 = loop_progress_to_shuttle_world_pose("left", 0.56)
+        l_dzi4 = loop_progress_to_shuttle_world_pose("left", 0.74)
+        self.assertAlmostEqual(l_dzi1["x"], -10.32, places=2)
+        self.assertAlmostEqual(l_dzi2["x"], -10.80, places=2)
+        self.assertAlmostEqual(l_dzi3["x"], -10.6088, places=2)
+        self.assertAlmostEqual(l_dzi4["x"], -10.14, places=2)
+
+        # Verify nose traversal reaches X <= -11.80m on left and X >= -13.75m on right
+        left_xs = [loop_progress_to_shuttle_world_pose("left", p / 100.0)["x"] for p in range(100)]
+        right_xs = [loop_progress_to_shuttle_world_pose("right", p / 100.0)["x"] for p in range(100)]
+        self.assertLessEqual(min(left_xs), -11.80)
+        self.assertGreaterEqual(max(left_xs), -9.75)
+        self.assertGreaterEqual(max(right_xs), -13.75)
+        self.assertLessEqual(min(right_xs), -15.85)
+
+        # Verify structured traceability parsing never emits raw JSON braces
+        self.sup.ingest_sim_traceability(
+            json.dumps(
+                {
+                    "event_id": "evt-001",
+                    "iso_time": "2026-11-25T09:48:48.123Z",
+                    "station": "zed2_poste_a",
+                    "part_id": "P01",
+                    "event_type": "POST_OP1_INSPECTION",
+                    "conforming": True,
+                    "payload": {"theta_deg": 0.0, "z_mm": 58},
+                }
+            )
+        )
+        top_ev = self.sup.to_cell_snapshot()["events"][0]
+        self.assertNotIn("{", top_ev["message"])
+        self.assertIn("[P01]", top_ev["message"])
+        self.assertIn("QC=OK", top_ev["message"])
+        self.assertEqual(top_ev["timestamp"], "09:48:48")
+
+
 if __name__ == "__main__":
     unittest.main()

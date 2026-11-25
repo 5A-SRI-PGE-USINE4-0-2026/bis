@@ -102,45 +102,130 @@ def shuttle_segment_to_progress(segment: str, s: float, stations: dict[str, floa
     return round((0.06 + s_clamped * 0.68) % 1.0, 4)
 
 
+_LEFT_PERIMETER_CAD: list[tuple[float, float]] = [
+    (-10.3200, -3.8648),  # DZI1L (slot_1 Bleu, p=0.06)
+    (-10.8000, -3.8644),  # DZI2L (slot_2 Vert, p=0.24)
+    (-11.1490, -3.8855),
+    (-11.2893, -4.2020),
+    (-11.4016, -4.3938),
+    (-11.6598, -4.4254),
+    (-11.8518, -4.6069),  # Nez intérieur A23 Ouest
+    (-11.8545, -4.7363),
+    (-11.7446, -4.9510),
+    (-11.4023, -5.0120),
+    (-11.2924, -5.2023),
+    (-11.1370, -5.5323),
+    (-10.6088, -5.5426),  # DZI3L (slot_3 KUKA, p=0.56)
+    (-10.1400, -5.5430),  # DZI4L (slot_4, p=0.74)
+    (-9.8451, -5.5210),
+    (-9.7248, -5.2140),
+    (-9.7534, -4.8734),
+    (-9.7225, -4.6800),   # Montant extérieur Est A14
+    (-9.7495, -4.5334),
+    (-9.7182, -4.0630),
+    (-9.8577, -3.8785),
+    (-10.3200, -3.8648),
+]
+
+_RIGHT_PERIMETER_CAD: list[tuple[float, float]] = [
+    (-14.9500, -3.8560),  # DZI1R (slot_1 Bleu, p=0.06)
+    (-15.4300, -3.8553),  # DZI2R (slot_2 Vert, p=0.24)
+    (-15.7613, -3.8772),
+    (-15.8841, -4.1845),
+    (-15.8552, -4.5255),
+    (-15.8869, -4.6503),  # Montant extérieur Ouest A23
+    (-15.8865, -4.7862),
+    (-15.8608, -5.0856),
+    (-15.8916, -5.3370),
+    (-15.6831, -5.5343),
+    (-15.2338, -5.5358),  # DZI3R (slot_3 Stäubli, p=0.56)
+    (-14.7700, -5.5364),  # DZI4R (slot_4, p=0.74)
+    (-14.4327, -5.5155),
+    (-14.2894, -5.1987),
+    (-14.1748, -5.0067),
+    (-13.8886, -4.9600),
+    (-13.7156, -4.7935),  # Nez intérieur A14 Est
+    (-13.7128, -4.6640),
+    (-13.8886, -4.4229),
+    (-14.1737, -4.3877),
+    (-14.2850, -4.0988),
+    (-14.4438, -3.8666),
+    (-14.9500, -3.8560),
+]
+
+
+def _sample_polyline_between(
+    pts: list[tuple[float, float]], idx_start: int, idx_end: int, u: float
+) -> tuple[float, float, float]:
+    sub = pts[idx_start : idx_end + 1]
+    if len(sub) < 2:
+        return sub[0][0], sub[0][1], 0.0
+    dists = [0.0]
+    for i in range(1, len(sub)):
+        dists.append(dists[-1] + math.hypot(sub[i][0] - sub[i - 1][0], sub[i][1] - sub[i - 1][1]))
+    total = max(1e-6, dists[-1])
+    target = max(0.0, min(1.0, u)) * total
+    k = 0
+    while k < len(dists) - 2 and dists[k + 1] < target:
+        k += 1
+    span = max(1e-6, dists[k + 1] - dists[k])
+    t = (target - dists[k]) / span
+    ax, ay = sub[k]
+    bx, by = sub[k + 1]
+    return ax + (bx - ax) * t, ay + (by - ay) * t, math.atan2(by - ay, bx - ax)
+
+
 def loop_progress_to_shuttle_world_pose(
     side: str, progress: float, speed_mm_s: int = 0, name: str | None = None
 ) -> dict[str, Any]:
-    """Calcule la pose métrique (wx, wy, z, yaw) sur les boucles verticales Nord-Sud Salle 315.
+    """Calcule la pose métrique (wx, wy, z, yaw) sur les vrais réseaux CAO Montrac 2.16m × 1.72m.
 
-    Boucle Gauche (Bloc A) : centre (-10.465, -4.70), slot_1 Nord (-10.32, -3.86), slot_3 Sud (-10.61, -5.54).
-    Boucle Droite (Bloc B) : centre (-15.095, -4.70), slot_1 Nord (-14.95, -3.86), slot_3 Sud (-15.24, -5.54).
+    Ancres exactes (`montrac_routes.yaml` / `CELL_PATH_{LEFT,RIGHT}.STL`) :
+      p = 0.06 -> DZI1L (-10.3200, -3.8648) / DZI1R (-14.9500, -3.8560) [Station Bleue]
+      p = 0.24 -> DZI2L (-10.8000, -3.8644) / DZI2R (-15.4300, -3.8553) [Station Verte]
+      p = 0.56 -> DZI3L (-10.6088, -5.5426) / DZI3R (-15.2338, -5.5358) [KUKA / Stäubli]
+      p = 0.74 -> DZI4L (-10.1400, -5.5430) / DZI4R (-14.7700, -5.5364) [Sud-Est]
     """
     is_left = side.lower() == "left"
-    cx = -10.465 if is_left else -15.095
-    cy = -4.70
-    rx = 0.42
-    straight_half = 0.52
-    p = (_safe_float(progress, 0.06) % 1.0 + 1.0) % 1.0
+    pts = _LEFT_PERIMETER_CAD if is_left else _RIGHT_PERIMETER_CAD
+    i_s1, i_s2 = 0, 1
+    i_s3 = 12 if is_left else 10
+    i_s4 = 13 if is_left else 11
+    i_end = len(pts) - 1
 
-    # Paramétrisation stade vertical :
-    # p=0.06 -> haut/Nord côté intérieur (slot_1 près de Yaskawa), descente vers Sud (p=0.24..0.56 slot_3 près de KUKA/Stäubli)
-    if p <= 0.30:
-        t = p / 0.30
-        wx = cx + rx * 0.35 - t * (rx * 0.70)
-        wy = -3.86 - t * 1.68
-        yaw = -math.pi / 2.0
-    elif p <= 0.50:
-        t = (p - 0.30) / 0.20
-        ang = math.pi - t * math.pi
-        wx = cx + math.cos(ang) * rx
-        wy = (cy - straight_half) - math.sin(ang) * 0.32
-        yaw = ang - math.pi / 2.0
-    elif p <= 0.80:
-        t = (p - 0.50) / 0.30
-        wx = cx + rx * 0.85
-        wy = -5.54 + t * 1.68
-        yaw = math.pi / 2.0
+    p = (_safe_float(progress, 0.06) % 1.0 + 1.0) % 1.0
+    p_shift = p + 1.0 if p < 0.06 else p
+
+    if abs(p_shift - 0.06) < 0.008:
+        wx, wy = pts[i_s1]
+        yaw = math.pi
+        seg = "DZI1L" if is_left else "DZI1R"
+    elif abs(p_shift - 0.24) < 0.008:
+        wx, wy = pts[i_s2]
+        yaw = math.pi
+        seg = "DZI2L" if is_left else "DZI2R"
+    elif abs(p_shift - 0.56) < 0.008:
+        wx, wy = pts[i_s3]
+        yaw = 0.0
+        seg = "DZI3L" if is_left else "DZI3R"
+    elif abs(p_shift - 0.74) < 0.008:
+        wx, wy = pts[i_s4]
+        yaw = 0.0
+        seg = "DZI4L" if is_left else "DZI4R"
+    elif p_shift <= 0.24:
+        wx, wy, yaw = _sample_polyline_between(pts, i_s1, i_s2, (p_shift - 0.06) / 0.18)
+        seg = "A12E"
+    elif p_shift <= 0.56:
+        u = (p_shift - 0.24) / 0.32
+        wx, wy, yaw = _sample_polyline_between(pts, i_s2, i_s3, u)
+        seg = "A23" if u < 0.55 else "A34E"
+    elif p_shift <= 0.74:
+        wx, wy, yaw = _sample_polyline_between(pts, i_s3, i_s4, (p_shift - 0.56) / 0.18)
+        seg = "A34E"
     else:
-        t = (p - 0.80) / 0.20
-        ang = t * math.pi
-        wx = cx + math.cos(ang) * rx
-        wy = (cy + straight_half) + math.sin(ang) * 0.32
-        yaw = ang + math.pi / 2.0
+        u = (p_shift - 0.74) / 0.32
+        wx, wy, yaw = _sample_polyline_between(pts, i_s4, i_end, u)
+        seg = "A14" if u < 0.55 else "A12E"
 
     return {
         "name": name or ("L1" if is_left else "R1"),
@@ -149,7 +234,7 @@ def loop_progress_to_shuttle_world_pose(
         "z": 0.8393,
         "yaw": round(yaw, 4),
         "speed": round(speed_mm_s / 1000.0, 3),
-        "currentSegment": "DZI1L" if (is_left and p < 0.15) else ("DZI1R" if p < 0.15 else "LOOP"),
+        "currentSegment": seg,
     }
 
 
@@ -675,18 +760,37 @@ class CellSupervisor:
             if lvl_raw in ("OK", "SUCCESS", "DONE")
             else "info"
         )
-        src = str(parsed.get("source") or parsed.get("station_id") or "ROS 2 Sim")
-        msg = str(
+        src = str(parsed.get("source") or parsed.get("station_id") or parsed.get("station") or "SUP_L1")
+        part_tag = f"[{parsed['part_id']}] " if parsed.get("part_id") else ""
+        base_msg = (
             parsed.get("message")
-            or parsed.get("event")
-            or parsed.get("detail")
             or parsed.get("summary")
-            or raw_json_or_text
+            or parsed.get("detail")
+            or parsed.get("action")
+            or parsed.get("event_type")
+            or parsed.get("event")
         )
-        ts = str(parsed.get("iso_time") or _clock_str())
+        extras: list[str] = []
+        payload_obj = parsed.get("payload") if isinstance(parsed.get("payload"), dict) else {}
+        for k_src, fmt in (
+            ("orientation_deg", "θ={:+.1f}°"),
+            ("theta_deg", "θ={:+.1f}°"),
+            ("height_mm", "z={:.0f}mm"),
+            ("z_mm", "z={:.0f}mm"),
+        ):
+            val = parsed.get(k_src, payload_obj.get(k_src))
+            if isinstance(val, (int, float)):
+                extras.append(fmt.format(float(val)))
+        if isinstance(parsed.get("conforming"), bool):
+            extras.append("QC=OK" if parsed["conforming"] else "QC=NOK")
+        msg_clean = f"{part_tag}{str(base_msg or 'Événement enregistré').replace('_', ' ')}"
+        if extras:
+            msg_clean = f"{msg_clean} · {' · '.join(extras)}"
+        raw_ts = str(parsed.get("iso_time") or parsed.get("timestamp") or _clock_str())
+        ts = raw_ts.split("T")[1][:8] if "T" in raw_ts else raw_ts[:8]
         with self._lock:
             self._mark_sim_rx()
-            self._add_event(level, src, msg, ts=ts)
+            self._add_event(level, src, msg_clean, ts=ts)
 
     def ingest_sim_nl_proposal(self, data: dict[str, Any]) -> None:
         with self._lock:
