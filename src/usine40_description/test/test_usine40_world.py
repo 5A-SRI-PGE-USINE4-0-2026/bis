@@ -273,37 +273,44 @@ def test_zed2_poste_a_and_b_rgbd_cameras():
         assert sensor.findtext('camera/optical_frame_id', default='').strip() == frame_id
 
 
-def test_preloaded_workpieces_human_operator_and_floor_markings():
+def test_analytical_table_slabs_no_ghost_workpieces_human_operator_and_floor_markings():
     world = _get_world_root()
     models = _models_by_name(world)
 
-    part_names = (
+    # Zero hidden pre-spawned ghost workpiece models at boot; WorkpieceTwinManagerNode spawns
+    # dynamic rigid bodies directly onto the Stock table via SpawnEntity.
+    for ghost_part in (
         'usine40_part_raw',
         'usine40_part_op1_ok',
         'usine40_part_ok',
         'usine40_part_defect',
-    )
-    for part_name in part_names:
-        model = models[part_name]
-        assert model.findtext('static', default='').strip().lower() == 'false'
-        assert model.findtext('.//link/gravity', default='').strip().lower() == 'false'
-        assert model.findtext('.//link/kinematic', default='').strip().lower() == 'true'
-        pose = _parse_pose(model.findtext('pose', ''))
-        assert abs(pose[2] - (-5.0)) < 1e-4, f'{part_name} must be parked at z = -5.0'
-        bitmasks = [
-            el.text.strip()
-            for el in model.findall('.//collision/surface/contact/collide_bitmask')
-            if el.text
-        ]
-        assert bitmasks == ['0x0000'], f'{part_name} must have collide_bitmask=0x0000'
+    ):
+        assert ghost_part not in models, f'Ghost pre-spawned part {ghost_part} must not exist in world'
 
-    # Defect workpiece must include a skewed top bar visual
-    defect_visuals = {
-        v.get('name'): v for v in models['usine40_part_defect'].findall('.//visual')
+    # Analytical DART table collision surfaces with exact calibrated top Z heights & friction
+    expected_table_tops = {
+        'usine40_stock_table': 0.7200,
+        'usine40_expedition_table': 0.7200,
+        'usine40_yaskawa_table_1_slab': 0.6324,
+        'usine40_yaskawa_table_2_slab': 0.6324,
+        'usine40_staubli_table_1_slab': 1.0025,
     }
-    assert 'part_defect_skewed_bar' in defect_visuals
-    skew_pose = _parse_pose(defect_visuals['part_defect_skewed_bar'].findtext('pose', ''))
-    assert abs(skew_pose[5]) > 0.2, 'Defect bar must have non-zero yaw skew'
+    for table_name, expected_top_z in expected_table_tops.items():
+        assert table_name in models, f'Missing analytical table collision model {table_name}'
+        t_model = models[table_name]
+        assert t_model.findtext('static', default='').strip().lower() == 'true'
+        mpose = _parse_pose(t_model.findtext('pose', '0 0 0 0 0 0'))
+        col = t_model.find('.//collision')
+        assert col is not None, f'Missing <collision> in {table_name}'
+        cpose = _parse_pose(col.findtext('pose', '0 0 0 0 0 0'))
+        size_vals = [float(v) for v in col.findtext('geometry/box/size', '').split()]
+        assert len(size_vals) == 3
+        top_z = mpose[2] + cpose[2] + 0.5 * size_vals[2]
+        assert abs(top_z - expected_top_z) < 1e-4, (
+            f'{table_name} top Z={top_z:.4f} != expected {expected_top_z:.4f}'
+        )
+        assert col.findtext('surface/contact/collide_bitmask', '').strip().lower() == '0xffff'
+        assert float(col.findtext('surface/friction/ode/mu', '0')) >= 1.2
 
     # Human operator mannequin
     operator = models['usine40_human_operator']
@@ -334,14 +341,14 @@ def test_preloaded_workpieces_human_operator_and_floor_markings():
         assert abs(pose[2] - 0.004) < 1e-5, f'Floor marking {visual.get("name")} must sit at z=0.004'
 
 
-def test_standalone_models_directory_valid():
-    expected_standalone = {
+def test_standalone_dynamic_workpiece_and_shuttle_pocket_models_valid():
+    expected_workpieces = {
         'usine40_part_raw',
         'usine40_part_op1_ok',
         'usine40_part_ok',
         'usine40_part_defect',
     }
-    for model_name in expected_standalone:
+    for model_name in expected_workpieces:
         model_dir = MODELS_DIR / model_name
         cfg = ET.parse(model_dir / 'model.config').getroot()
         assert cfg.findtext('name', default='').strip() == model_name
@@ -350,13 +357,50 @@ def test_standalone_models_directory_valid():
         model = sdf.find('model')
         assert model is not None and model.get('name') == model_name
         assert model.findtext('static', default='').strip().lower() == 'false'
-        assert model.findtext('.//link/gravity', default='').strip().lower() == 'false'
-        bitmasks = [
-            el.text.strip()
-            for el in model.findall('.//collision/surface/contact/collide_bitmask')
-            if el.text
+        assert model.findtext('.//link/kinematic', default='').strip().lower() == 'false'
+        assert model.findtext('.//link/gravity', default='').strip().lower() == 'true'
+        assert abs(float(model.findtext('.//link/inertial/mass', '0')) - 0.12) < 1e-5
+
+        cols = {c.get('name'): c for c in model.findall('.//collision')}
+        assert {'base_col', 'neck_col', 'cap_col'} == set(cols.keys())
+        for cname, col in cols.items():
+            assert col.findtext('surface/contact/collide_bitmask', '').strip().lower() == '0xffff', (
+                f'{model_name}/{cname} must have collide_bitmask=0xffff'
+            )
+            assert abs(float(col.findtext('surface/friction/ode/mu', '0')) - 2.5) < 1e-4
+
+        pose_pub = model.find('plugin[@name="gz::sim::systems::PosePublisher"]')
+        assert pose_pub is not None, f'Missing PosePublisher plugin on {model_name}'
+        assert pose_pub.findtext('publish_model_pose', '').strip().lower() == 'true'
+        assert int(pose_pub.findtext('update_frequency', '0')) == 30
+
+    # Montrac shuttle carrier pocket overrides (R1 & L1)
+    for shuttle_name in ('room315_shuttle_R1', 'room315_shuttle_L1'):
+        shuttle_dir = MODELS_DIR / shuttle_name
+        cfg = ET.parse(shuttle_dir / 'model.config').getroot()
+        assert cfg.findtext('name', default='').strip() == shuttle_name
+
+        sdf = ET.parse(shuttle_dir / 'model.sdf').getroot()
+        model = sdf.find('model')
+        assert model is not None and model.get('name') == shuttle_name
+        cols = {c.get('name'): c for c in model.findall('.//collision')}
+        pocket_cols = {
+            'pocket_floor_collision',
+            'pocket_wall_px_collision',
+            'pocket_wall_nx_collision',
+            'pocket_wall_py_collision',
+            'pocket_wall_ny_collision',
+        }
+        assert pocket_cols <= set(cols.keys())
+        floor_pose = _parse_pose(cols['pocket_floor_collision'].findtext('pose', ''))
+        floor_size = [
+            float(v) for v in cols['pocket_floor_collision'].findtext('geometry/box/size', '').split()
         ]
-        assert bitmasks == ['0x0000']
+        assert abs((floor_pose[2] + 0.5 * floor_size[2]) - 0.0800) < 1e-4
+        for pc_name in pocket_cols:
+            pc = cols[pc_name]
+            assert pc.findtext('surface/contact/collide_bitmask', '').strip().lower() == '0xffff'
+            assert abs(float(pc.findtext('surface/friction/ode/mu', '0')) - 1.8) < 1e-4
 
 
 def test_robot_yaml_configs_schema_and_poses():

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Lot 5 — ROS 2 Jazzy TIAGo Autonomous Mobile Logistics Node.
+"""Lot 5 — ROS 2 Jazzy TIAGo Autonomous Physical Mobile Logistics Node.
 
 Provides the ``/usine40/tiago/transport`` action server orchestrating
-collision-free north-corridor navigation (with zero redundant corridor_center
-or home back-and-forths), 30 Hz world-pose publishing, ISO/TS 15066 speed &
-separation monitoring, smooth multi-point interpolated 10-DOF arm/torso/head
-trajectories, and workpiece handoffs across Stock -> Bloc A (Poste A) ->
-Bloc B (Poste B) -> Expedition.
+collision-free north-corridor navigation (with bounded base acceleration and zero
+redundant corridor_center or home back-and-forths), 30 Hz world-pose publishing,
+ISO/TS 15066 speed & separation monitoring, smooth multi-point interpolated 10-DOF
+arm/torso/head trajectories, and true Gazebo Harmonic DART parallel-jaw grasping
+via ``/tiago1/gripper/position_command`` across Stock -> Bloc A (Poste A) ->
+Bloc B (Poste B) -> Expedition (zero workpiece SetEntityPose puppeteering).
 """
 
 from __future__ import annotations
@@ -25,33 +26,24 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
+from std_msgs.msg import Float64
 from tf2_msgs.msg import TFMessage
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from usine40_interfaces.action import TiagoTransport
 from usine40_interfaces.msg import SafetyStatus, StationStatus
 from usine40_interfaces.srv import AttachWorkpiece, AuthorizeAction
 
-try:
-    from ros_gz_interfaces.msg import Entity
-    from ros_gz_interfaces.srv import SetEntityPose
-
-    _GZ_SET_POSE_AVAILABLE = True
-except ImportError:  # pragma: no cover - optional direct Gazebo fallback
-    Entity = None  # type: ignore[assignment]
-    SetEntityPose = None  # type: ignore[assignment]
-    _GZ_SET_POSE_AVAILABLE = False
-
 from usine40_tiago.nav_controller import (
     DEFAULT_CARRY_OFFSET,
-    DEFAULT_HANDOFF_ANCHORS,
     DEFAULT_POSTURES,
     DEFAULT_SPAWN_POSE,
     DEFAULT_WAYPOINTS,
+    GRIPPER_CLOSE_POS,
+    GRIPPER_OPEN_POS,
     TIAGO_JOINT_NAMES,
     DiffDriveParams,
     MissionStep,
     clamp_tiago_posture,
-    compute_carried_workpiece_pose,
     compute_corridor_path,
     compute_diff_drive_cmd,
     interpolate_posture_trajectory,
@@ -59,19 +51,11 @@ from usine40_tiago.nav_controller import (
     plan_transport_mission,
     quaternion_to_yaw,
     resolve_waypoint_name,
+    slew_limit_cmd_vel,
     validate_mission,
     validate_tiago_posture,
     yaw_to_quaternion,
 )
-
-
-def _fallback_variant_for_stage(stage: str) -> str:
-    st = str(stage or '').strip().upper()
-    if st in {'IN_TRANSIT_A_TO_B', 'POSTE_B_IN', 'AT_POSTE_B', 'OP1_DONE'}:
-        return 'usine40_part_op1_ok'
-    if st in {'IN_TRANSIT_EXP', 'EXPEDITED', 'SHIPPED'}:
-        return 'usine40_part_ok'
-    return 'usine40_part_raw'
 
 
 def _sec_to_ros_duration_fields(t_sec: float) -> tuple[int, int]:
@@ -105,9 +89,8 @@ class TiagoLogisticsNode(Node):
         self._gt_pose_received: bool = False
         self._latest_joint_positions: dict[str, float] = {}
         self._last_commanded_posture: tuple[float, ...] = self._postures['stow']
-
-        # Standalone Gazebo fallback state (active ONLY when /usine40/workpieces/manage is absent)
-        self._fallback_carried_entity: str = ''
+        self._cmd_v_lin_prev: float = 0.0
+        self._cmd_v_ang_prev: float = 0.0
 
         # Live ISO/TS 15066 safety status
         self._estop_active: bool = False
@@ -121,7 +104,7 @@ class TiagoLogisticsNode(Node):
         self._current_action: str = ''
         self._current_part_id: str = ''
         self._current_progress: float = 0.0
-        self._status_detail: str = 'TIAGo logistics ready'
+        self._status_detail: str = 'TIAGo physical logistics ready'
 
         # Publishers
         self._cmd_vel_pub = self.create_publisher(
@@ -133,6 +116,12 @@ class TiagoLogisticsNode(Node):
         self._joint_traj_pub = self.create_publisher(
             JointTrajectory,
             self._joint_trajectory_topic,
+            10,
+            callback_group=self._cb_group,
+        )
+        self._gripper_pub = self.create_publisher(
+            Float64,
+            self._gripper_topic,
             10,
             callback_group=self._cb_group,
         )
@@ -185,7 +174,7 @@ class TiagoLogisticsNode(Node):
             callback_group=self._cb_group,
         )
 
-        # Service clients
+        # Service clients (purely safety authorization + logical workpiece metadata tracking)
         self._authorize_client = self.create_client(
             AuthorizeAction,
             '/usine40/safety/authorize',
@@ -196,13 +185,6 @@ class TiagoLogisticsNode(Node):
             '/usine40/workpieces/manage',
             callback_group=self._cb_group,
         )
-        self._gz_set_pose_client: Any = None
-        if _GZ_SET_POSE_AVAILABLE and self._world_name:
-            self._gz_set_pose_client = self.create_client(
-                SetEntityPose,
-                f'/world/{self._world_name}/set_pose',
-                callback_group=self._cb_group,
-            )
 
         # Action server
         self._action_server = ActionServer(
@@ -231,7 +213,7 @@ class TiagoLogisticsNode(Node):
 
         self.get_logger().info(
             f'TiagoLogisticsNode ready (spawn=({self._spawn_x:.2f}, {self._spawn_y:.2f}, '
-            f'yaw={self._spawn_yaw:.3f}), world_pose_hz={self._world_pose_rate_hz:.1f}, '
+            f'yaw={self._spawn_yaw:.3f}), gripper={self._gripper_topic}, '
             f'waypoints={len(self._waypoints)})'
         )
 
@@ -247,13 +229,19 @@ class TiagoLogisticsNode(Node):
         self.declare_parameter('cmd_vel_topic', '/tiago1/cmd_vel')
         self.declare_parameter('joint_trajectory_topic', '/tiago1/joint_trajectory')
         self.declare_parameter('joint_states_topic', '/tiago1/joint_states')
+        self.declare_parameter('gripper_topic', '/tiago1/gripper/position_command')
+
+        self.declare_parameter('gripper_open_pos', GRIPPER_OPEN_POS)
+        self.declare_parameter('gripper_close_pos', GRIPPER_CLOSE_POS)
+        self.declare_parameter('gripper_close_wait_sec', 0.45)
+        self.declare_parameter('gripper_open_wait_sec', 0.40)
 
         self.declare_parameter('world_pose_rate_hz', 30.0)
         self.declare_parameter('control_rate_hz', 30.0)
         self.declare_parameter('trajectory_rate_hz', 25.0)
         self.declare_parameter('status_publish_rate_hz', 2.0)
-        self.declare_parameter('arm_motion_duration_sec', 1.1)
-        self.declare_parameter('nav_timeout_sec', 60.0)
+        self.declare_parameter('arm_motion_duration_sec', 1.0)
+        self.declare_parameter('nav_timeout_sec', 180.0)
         self.declare_parameter('service_timeout_sec', 5.0)
         self.declare_parameter('require_safety_authorize', True)
 
@@ -262,11 +250,15 @@ class TiagoLogisticsNode(Node):
         self.declare_parameter('controller.max_angular_vel', defaults.max_angular_vel)
         self.declare_parameter('controller.min_linear_vel', defaults.min_linear_vel)
         self.declare_parameter('controller.min_angular_vel', defaults.min_angular_vel)
+        self.declare_parameter('controller.max_linear_accel', defaults.max_linear_accel)
+        self.declare_parameter('controller.max_angular_accel', defaults.max_angular_accel)
         self.declare_parameter('controller.k_linear', defaults.k_linear)
         self.declare_parameter('controller.k_angular', defaults.k_angular)
         self.declare_parameter('controller.k_yaw', defaults.k_yaw)
         self.declare_parameter('controller.pos_tol', defaults.pos_tol)
         self.declare_parameter('controller.yaw_tol', defaults.yaw_tol)
+        self.declare_parameter('controller.dock_pos_tol', defaults.dock_pos_tol)
+        self.declare_parameter('controller.dock_yaw_tol', defaults.dock_yaw_tol)
         self.declare_parameter(
             'controller.heading_align_threshold_rad',
             defaults.heading_align_threshold_rad,
@@ -301,6 +293,16 @@ class TiagoLogisticsNode(Node):
         self._joint_states_topic = str(
             self.get_parameter('joint_states_topic').value
         ).strip()
+        self._gripper_topic = str(self.get_parameter('gripper_topic').value).strip()
+
+        self._gripper_open_pos = float(self.get_parameter('gripper_open_pos').value)
+        self._gripper_close_pos = float(self.get_parameter('gripper_close_pos').value)
+        self._gripper_close_wait_sec = float(
+            self.get_parameter('gripper_close_wait_sec').value
+        )
+        self._gripper_open_wait_sec = float(
+            self.get_parameter('gripper_open_wait_sec').value
+        )
 
         self._world_pose_rate_hz = float(self.get_parameter('world_pose_rate_hz').value)
         self._control_rate_hz = float(self.get_parameter('control_rate_hz').value)
@@ -324,11 +326,15 @@ class TiagoLogisticsNode(Node):
             max_angular_vel=float(self.get_parameter('controller.max_angular_vel').value),
             min_linear_vel=float(self.get_parameter('controller.min_linear_vel').value),
             min_angular_vel=float(self.get_parameter('controller.min_angular_vel').value),
+            max_linear_accel=float(self.get_parameter('controller.max_linear_accel').value),
+            max_angular_accel=float(self.get_parameter('controller.max_angular_accel').value),
             k_linear=float(self.get_parameter('controller.k_linear').value),
             k_angular=float(self.get_parameter('controller.k_angular').value),
             k_yaw=float(self.get_parameter('controller.k_yaw').value),
             pos_tol=float(self.get_parameter('controller.pos_tol').value),
             yaw_tol=float(self.get_parameter('controller.yaw_tol').value),
+            dock_pos_tol=float(self.get_parameter('controller.dock_pos_tol').value),
+            dock_yaw_tol=float(self.get_parameter('controller.dock_yaw_tol').value),
             heading_align_threshold_rad=float(
                 self.get_parameter('controller.heading_align_threshold_rad').value
             ),
@@ -432,7 +438,6 @@ class TiagoLogisticsNode(Node):
             wy = self._world_y
             wz = self._world_z
             wyaw = self._world_yaw
-            carried_entity = self._fallback_carried_entity
 
         msg = PoseStamped()
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -446,32 +451,6 @@ class TiagoLogisticsNode(Node):
         msg.pose.orientation.z = qz
         msg.pose.orientation.w = qw
         self._world_pose_pub.publish(msg)
-
-        if carried_entity:
-            px, py, pz, pyaw = compute_carried_workpiece_pose(
-                wx, wy, wz, wyaw, self._carry_offset
-            )
-            self._dispatch_gazebo_fallback_pose(carried_entity, (px, py, pz, pyaw))
-
-    def _dispatch_gazebo_fallback_pose(
-        self,
-        entity_name: str,
-        pose4d: tuple[float, float, float, float],
-    ) -> None:
-        if self._gz_set_pose_client is None or not self._gz_set_pose_client.service_is_ready():
-            return
-        req = SetEntityPose.Request()
-        req.entity.name = entity_name
-        req.entity.type = Entity.MODEL
-        req.pose.position.x = float(pose4d[0])
-        req.pose.position.y = float(pose4d[1])
-        req.pose.position.z = float(pose4d[2])
-        qx, qy, qz, qw = yaw_to_quaternion(pose4d[3])
-        req.pose.orientation.x = qx
-        req.pose.orientation.y = qy
-        req.pose.orientation.z = qz
-        req.pose.orientation.w = qw
-        self._gz_set_pose_client.call_async(req)
 
     def _set_station_status(
         self,
@@ -517,7 +496,15 @@ class TiagoLogisticsNode(Node):
         self._cmd_vel_pub.publish(twist)
 
     def _publish_zero_cmd_vel(self) -> None:
+        with self._state_lock:
+            self._cmd_v_lin_prev = 0.0
+            self._cmd_v_ang_prev = 0.0
         self._publish_cmd_vel(0.0, 0.0)
+
+    def _publish_gripper_position(self, pos: float) -> None:
+        msg = Float64()
+        msg.data = float(pos)
+        self._gripper_pub.publish(msg)
 
     def _call_service_sync(
         self,
@@ -574,6 +561,7 @@ class TiagoLogisticsNode(Node):
         return (True, str(resp.reason or 'Authorized'))
 
     def _attach_workpiece(self, part_id: str, holder: str, stage: str) -> bool:
+        """Notify WorkpieceTwinManagerNode of logical stage/holder metadata (no SetEntityPose)."""
         if not part_id or not holder:
             return True
         req = AttachWorkpiece.Request()
@@ -593,36 +581,68 @@ class TiagoLogisticsNode(Node):
             '/usine40/workpieces/manage',
         )
         if resp is not None and resp.success:
-            with self._state_lock:
-                self._fallback_carried_entity = ''
             return True
 
-        # Standalone Gazebo fallback when workpiece_twin_manager_node is not running.
-        entity_name = _fallback_variant_for_stage(stage)
-        norm_holder = str(holder).strip().lower()
-        if norm_holder in {'tiago', 'tiago1', 'tiago_gripper', 'tiago_tray'}:
-            with self._state_lock:
-                self._fallback_carried_entity = entity_name
-                wx, wy, wz, wyaw = (
-                    self._world_x,
-                    self._world_y,
-                    self._world_z,
-                    self._world_yaw,
-                )
-            pose4d = compute_carried_workpiece_pose(wx, wy, wz, wyaw, self._carry_offset)
-            self._dispatch_gazebo_fallback_pose(entity_name, pose4d)
-        else:
-            with self._state_lock:
-                self._fallback_carried_entity = ''
-            anchor = DEFAULT_HANDOFF_ANCHORS.get(norm_holder)
-            if anchor is not None:
-                self._dispatch_gazebo_fallback_pose(entity_name, anchor)
-
-        msg = resp.message if resp is not None else 'no response (used Gazebo fallback if active)'
+        msg = resp.message if resp is not None else 'no response'
         self.get_logger().warning(
-            f'Workpiece ATTACH({part_id} -> {holder}, stage={stage}) twin response: {msg}'
+            f'Workpiece metadata ATTACH({part_id} -> {holder}, stage={stage}) response: {msg}'
         )
         return False
+
+    def _actuate_gripper(
+        self,
+        gripper_state: str,
+        *,
+        phase: str,
+        progress: float,
+        goal_handle: Any,
+        duration_sec: float | None = None,
+    ) -> tuple[bool, str]:
+        """Actuate TIAGo's physical parallel-jaw gripper on /tiago1/gripper/position_command."""
+        norm = str(gripper_state or '').strip().lower()
+        if norm == 'open':
+            target_pos = self._gripper_open_pos
+            wait_sec = float(
+                duration_sec if duration_sec is not None else self._gripper_open_wait_sec
+            )
+        elif norm == 'close':
+            target_pos = self._gripper_close_pos
+            wait_sec = float(
+                duration_sec if duration_sec is not None else self._gripper_close_wait_sec
+            )
+        else:
+            return (False, f'Unsupported gripper state {gripper_state!r}; expected open or close.')
+
+        ok_clear, msg_clear = self._wait_for_human_safety_clear(goal_handle, progress)
+        if not ok_clear:
+            return (False, msg_clear)
+
+        self._publish_zero_cmd_vel()
+        self._publish_feedback(goal_handle, phase, progress)
+        self._set_station_status(
+            'BUSY',
+            progress=progress,
+            detail=f'TIAGo gripper -> {norm} ({target_pos:.3f} m, {phase})',
+        )
+        self._publish_gripper_position(target_pos)
+
+        active_elapsed = 0.0
+        step_dt = 0.04
+        republished = False
+        while active_elapsed < max(0.05, wait_sec):
+            if self._is_estop_active():
+                self._publish_zero_cmd_vel()
+                return (False, 'Aborted due to global E-Stop during gripper actuation.')
+            if goal_handle.is_cancel_requested:
+                self._publish_zero_cmd_vel()
+                return (False, 'CANCELED')
+            if not republished and active_elapsed >= 0.5 * wait_sec:
+                self._publish_gripper_position(target_pos)
+                republished = True
+            active_elapsed += step_dt
+            time.sleep(step_dt)
+
+        return (True, 'OK')
 
     def _move_arm_posture(
         self,
@@ -642,7 +662,7 @@ class TiagoLogisticsNode(Node):
         nominal_dur = max(0.2, nominal_dur)
 
         max_delta = max(abs(b - a) for a, b in zip(q_start, target, strict=True))
-        dur = min(nominal_dur, 0.20) if max_delta <= 0.02 else nominal_dur
+        dur = min(nominal_dur, 0.20) if max_delta <= 0.01 else nominal_dur
 
         ok_clear, msg_clear = self._wait_for_human_safety_clear(goal_handle, progress)
         if not ok_clear:
@@ -676,9 +696,11 @@ class TiagoLogisticsNode(Node):
         with self._state_lock:
             self._last_commanded_posture = target
 
+        # Include a small controller settling margin at trajectory end for crisp DART alignment
+        total_wait = dur + 0.08
         active_elapsed = 0.0
         step_dt = 0.04
-        while active_elapsed < dur:
+        while active_elapsed < total_wait:
             if self._is_estop_active():
                 self._publish_zero_cmd_vel()
                 return (False, 'Aborted due to global E-Stop during arm motion.')
@@ -776,6 +798,8 @@ class TiagoLogisticsNode(Node):
                     cur_yaw = self._world_yaw
                     speed_scale = self._tiago_speed_scale
                     human_dist = self._human_distance_m
+                    prev_v_lin = self._cmd_v_lin_prev
+                    prev_v_ang = self._cmd_v_ang_prev
 
                 cur_dist = math.hypot(tx - cur_x, ty - cur_y)
                 frac = max(0.0, min(1.0, 1.0 - (cur_dist / initial_dist)))
@@ -803,7 +827,7 @@ class TiagoLogisticsNode(Node):
                         )
                         was_paused = False
 
-                    v_lin, v_ang, reached = compute_diff_drive_cmd(
+                    raw_v_lin, raw_v_ang, reached = compute_diff_drive_cmd(
                         cur_x,
                         cur_y,
                         cur_yaw,
@@ -816,9 +840,23 @@ class TiagoLogisticsNode(Node):
                     )
 
                     if reached:
-                        self._publish_zero_cmd_vel()
+                        if is_final_wp:
+                            self._publish_zero_cmd_vel()
                         self._publish_feedback(goal_handle, phase, seg_end)
                         break
+
+                    v_lin, v_ang = slew_limit_cmd_vel(
+                        raw_v_lin,
+                        raw_v_ang,
+                        prev_v_lin,
+                        prev_v_ang,
+                        dt,
+                        max_linear_accel=self._ctrl_params.max_linear_accel,
+                        max_angular_accel=self._ctrl_params.max_angular_accel,
+                    )
+                    with self._state_lock:
+                        self._cmd_v_lin_prev = v_lin
+                        self._cmd_v_ang_prev = v_ang
 
                     self._publish_cmd_vel(v_lin, v_ang)
                     self._publish_feedback(goal_handle, phase, cur_progress)
@@ -897,6 +935,7 @@ class TiagoLogisticsNode(Node):
             steps = plan_transport_mission(
                 mission,
                 waypoint_name=waypoint_name,
+                part_id=part_id,
                 waypoints=self._waypoints,
             )
 
@@ -967,6 +1006,14 @@ class TiagoLogisticsNode(Node):
         for step in steps:
             if step.kind == 'posture':
                 ok, msg = self._move_arm_posture(
+                    step.target,
+                    phase=step.phase,
+                    progress=step.progress_end,
+                    goal_handle=goal_handle,
+                    duration_sec=step.duration_sec,
+                )
+            elif step.kind == 'gripper':
+                ok, msg = self._actuate_gripper(
                     step.target,
                     phase=step.phase,
                     progress=step.progress_end,

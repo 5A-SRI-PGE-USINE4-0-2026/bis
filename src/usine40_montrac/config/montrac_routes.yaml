@@ -17,8 +17,8 @@ montrac_sequencer_node:
     left_shuttle_holder: "left_shuttle_1"
     right_shuttle_holder: "right_shuttle_1"
 
-    # Shuttle speeds and limits
-    default_shuttle_speed_mps: 0.45
+    # Shuttle speeds and limits (0.24 m/s -> 4 mm/tick at 60 Hz for smooth DART pocket transport)
+    default_shuttle_speed_mps: 0.24
     min_shuttle_speed_mps: 0.10
     max_shuttle_speed_mps: 0.85
 

@@ -231,6 +231,7 @@ export interface LiveSimTelemetry {
   tiagoWorldPose?: { x: number; y: number; z: number; yaw: number };
   humanWorldPose?: { x: number; y: number; z: number; yaw: number };
   activeWorkpiece?: Record<string, unknown>;
+  workpieces?: Array<Record<string, unknown>>;
   qcPosteA?: InspectionSummary;
   qcPosteB?: InspectionSummary;
   hmiHttpUrl?: string;

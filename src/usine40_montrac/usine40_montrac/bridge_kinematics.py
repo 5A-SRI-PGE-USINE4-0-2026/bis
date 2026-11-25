@@ -131,7 +131,7 @@ def format_slot_name(slot: str) -> str:
 def clamp_speed(
     requested_mps: float,
     *,
-    default_mps: float = 0.45,
+    default_mps: float = 0.24,
     min_mps: float = 0.10,
     max_mps: float = 0.85,
 ) -> float:

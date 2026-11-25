@@ -1,8 +1,8 @@
-# Usine 4.0 Collaborative (MFJA Room 315) — TIAGo Autonomous Logistics Configuration
+# Usine 4.0 Collaborative (MFJA Room 315) — TIAGo Autonomous Physical Logistics Configuration
 # Coordinates are in Gazebo world frame (meters, radians).
 # TIAGo is the exclusive mobile transporter connecting Stock, Bloc A (Poste A), Bloc B (Poste B),
-# and Expedition via the collision-free north logistics corridor Y in [-1.95, -1.10].
-# All arm/torso/head postures strictly satisfy TIAGO_WITH_ARM_JOINT_LIMITS from robot_joint_command.py.
+# and Expedition via the collision-free north logistics corridor Y in [-2.00, -1.10], using
+# true Gazebo Harmonic DART parallel-jaw grasping on /tiago1/gripper/position_command.
 
 tiago_logistics_node:
   ros__parameters:
@@ -10,55 +10,71 @@ tiago_logistics_node:
     world_name: "usine40_room315"
     spawn_pose: [-12.80, -1.20, 0.0, -1.5708]
     world_frame_id: "world"
-    carry_offset: [0.38, 0.0, 0.88]
+    carry_offset: [0.381, 0.0, 0.920]
 
-    # Upstream TIAGo topics (mfja_3rd_floor_gz)
+    # TIAGo ROS 2 Jazzy topics (physics-enabled spawner & gripper bridge)
     odom_topic: "/tiago1/odom"
     cmd_vel_topic: "/tiago1/cmd_vel"
     joint_trajectory_topic: "/tiago1/joint_trajectory"
     joint_states_topic: "/tiago1/joint_states"
+    gripper_topic: "/tiago1/gripper/position_command"
+
+    # Parallel-jaw gripper positions & DART contact settle times
+    gripper_open_pos: 0.030
+    gripper_close_pos: 0.000
+    gripper_close_wait_sec: 0.45
+    gripper_open_wait_sec: 0.40
 
     # Loop frequencies & timeouts (30 Hz pose + 25 Hz interpolated arm trajectories)
     world_pose_rate_hz: 30.0
     control_rate_hz: 30.0
     trajectory_rate_hz: 25.0
     status_publish_rate_hz: 2.0
-    arm_motion_duration_sec: 1.1
+    arm_motion_duration_sec: 1.0
     nav_timeout_sec: 180.0
     service_timeout_sec: 8.0
     require_safety_authorize: true
 
-    # Differential-drive controller gains (rotate-then-drive-then-align + ISO/TS 15066 scaling)
+    # Differential-drive controller gains, tight final-dock tolerances & bounded acceleration ramp
     controller:
       max_linear_vel: 0.45
       max_angular_vel: 0.90
-      min_linear_vel: 0.15
-      min_angular_vel: 0.25
-      k_linear: 1.60
-      k_angular: 2.40
+      min_linear_vel: 0.025
+      min_angular_vel: 0.04
+      max_linear_accel: 0.60
+      max_angular_accel: 1.60
+      k_linear: 1.40
+      k_angular: 2.20
       k_yaw: 2.20
       pos_tol: 0.08
       yaw_tol: 0.10
-      heading_align_threshold_rad: 0.55
+      dock_pos_tol: 0.015
+      dock_yaw_tol: 0.018
+      heading_align_threshold_rad: 0.45
 
-    # Named north-corridor waypoints [x, y, yaw]
+    # Calibrated north-corridor docking waypoints [x, y, yaw] (reach_x = +0.580 m straight ahead)
     waypoints:
-      home: [-12.80, -1.20, -1.5708]
-      corridor_east: [-9.50, -1.65, 0.0]
-      stock: [-9.00, -1.75, 1.5708]
-      poste_a: [-10.45, -1.85, -1.5708]
-      poste_a_out: [-10.45, -1.85, -1.5708]
-      corridor_center: [-12.80, -1.55, 3.1416]
-      poste_b: [-15.10, -1.85, -1.5708]
-      poste_b_in: [-15.10, -1.85, -1.5708]
-      corridor_west: [-16.10, -1.65, 3.1416]
-      expedition: [-16.60, -1.75, 1.5708]
+      home: [-12.80, -1.60, -1.5708]
+      corridor_east: [-10.45, -1.60, 3.1416]
+      stock: [-9.00, -1.60, 1.5708]
+      poste_a: [-10.45, -1.97, -1.5708]
+      poste_a_out: [-10.45, -1.97, -1.5708]
+      corridor_center: [-12.80, -1.60, 3.1416]
+      poste_b: [-15.05, -1.97, -1.5708]
+      poste_b_in: [-15.05, -1.97, -1.5708]
+      corridor_west: [-15.05, -1.60, 3.1416]
+      expedition: [-16.48, -1.60, 1.5708]
+      expedition_p2: [-16.72, -1.60, 1.5708]
 
-    # TIAGo 10-DOF joint postures:
+    # Pre-solved 10-DOF top-down vertical-torso postures:
     # [torso_lift_joint, arm_1..arm_7, head_1_joint, head_2_joint]
-    # Note: arm_1_joint = 1.57 rad points straight forward (+X) in PAL TIAGo so
-    # reach_table <-> carry lifts/lowers smoothly in the forward sagittal plane.
+    # arm_tool_link +X points straight down (0, 0, -1) at reach_x = +0.580 m; vertical motion is pure torso_lift!
     postures:
       stow: [0.08, 0.20, -1.30, -0.20, 1.90, -1.50, 1.30, 0.00, 0.00, -0.15]
-      carry: [0.28, 1.57, -0.35, -1.57, 1.45, 0.00, -0.30, 0.00, 0.00, -0.20]
-      reach_table: [0.15, 1.57, 0.18, -1.57, 0.70, 0.00, -0.50, 0.00, 0.00, -0.50]
+      reach_high: [0.2800, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.35]
+      grasp_stock_exp: [0.1476, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45]
+      place_stock_exp: [0.1515, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45]
+      grasp_poste_ab: [0.0600, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45]
+      place_poste_ab: [0.0640, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45]
+      carry: [0.2400, 0.2362, 1.0200, -2.1138, 2.1135, 1.0981, -1.3500, -0.6120, 0.00, -0.20]
+      reach_table: [0.0600, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45]

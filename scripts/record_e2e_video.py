@@ -32,7 +32,7 @@ from rclpy.action import ActionClient
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from ros_gz_interfaces.msg import Entity
-from ros_gz_interfaces.srv import SetEntityPose, SpawnEntity
+from ros_gz_interfaces.srv import DeleteEntity, SpawnEntity
 from sensor_msgs.msg import Image
 from usine40_interfaces.action import TiagoTransport
 from usine40_interfaces.msg import CellKpi, SafetyStatus, StationStatus, WorkpieceState
@@ -50,18 +50,16 @@ def _rpy_to_quat(roll: float, pitch: float, yaw: float) -> tuple[float, float, f
 
 
 def _build_overview_sdf(
-    pose_vals: tuple[float, float, float, float, float, float],
     hfov: float = 1.62,
-    width: int = 934,
-    height: int = 568,
-    update_rate: int = 14,
+    width: int = 768,
+    height: int = 468,
+    update_rate: int = 5,
 ) -> str:
-    x, y, z, roll, pitch, yaw = pose_vals
     return f"""<?xml version="1.0"?>
 <sdf version="1.9">
   <model name="usine40_overview_cam">
     <static>true</static>
-    <pose>{x:.3f} {y:.3f} {z:.3f} {roll:.4f} {pitch:.4f} {yaw:.4f}</pose>
+    <pose>0 0 0 0 0 0</pose>
     <link name="cam_link">
       <sensor name="overview_camera" type="camera">
         <always_on>true</always_on>
@@ -124,7 +122,7 @@ class VideoRecorderNode(Node):
         self.station_states: dict[str, str] = {}
 
         self.spawn_cli = self.create_client(SpawnEntity, '/world/usine40_room315/create')
-        self.set_pose_cli = self.create_client(SetEntityPose, '/world/usine40_room315/set_pose')
+        self.delete_cli = self.create_client(DeleteEntity, '/world/usine40_room315/remove')
         self.tiago_cli = ActionClient(self, TiagoTransport, '/usine40/tiago/transport')
         self.create_subscription(Image, '/usine40/overview_cam/image_raw', self._on_overview, 5)
         self.create_subscription(
@@ -210,9 +208,18 @@ class VideoRecorderNode(Node):
     def spawn_overview_camera(self) -> bool:
         if not self.spawn_cli.wait_for_service(timeout_sec=20.0):
             return False
+        if self.delete_cli.wait_for_service(timeout_sec=2.0):
+            dreq = DeleteEntity.Request()
+            dreq.entity.name = 'usine40_overview_cam'
+            dreq.entity.type = Entity.MODEL
+            dfut = self.delete_cli.call_async(dreq)
+            td = time.monotonic()
+            while not dfut.done() and time.monotonic() - td < 2.0:
+                time.sleep(0.05)
+            time.sleep(0.15)
         x, y, z, roll, pitch, yaw = self._cam_pose
         qx, qy, qz, qw = _rpy_to_quat(roll, pitch, yaw)
-        sdf_xml = _build_overview_sdf(self._cam_pose, hfov=self._cam_hfov)
+        sdf_xml = _build_overview_sdf(hfov=self._cam_hfov)
         req = SpawnEntity.Request()
         req.entity_factory.name = 'usine40_overview_cam'
         req.entity_factory.sdf = sdf_xml
@@ -228,29 +235,7 @@ class VideoRecorderNode(Node):
         t0 = time.monotonic()
         while not fut.done() and time.monotonic() - t0 < 8.0:
             time.sleep(0.05)
-
-        # Always enforce target pose via SetEntityPose (SpawnEntity defaults/existing models)
-        if self.set_pose_cli.wait_for_service(timeout_sec=5.0):
-            for _ in range(3):
-                preq = SetEntityPose.Request()
-                preq.entity.name = 'usine40_overview_cam'
-                preq.entity.type = Entity.MODEL
-                preq.pose.position.x = x
-                preq.pose.position.y = y
-                preq.pose.position.z = z
-                preq.pose.orientation.x = qx
-                preq.pose.orientation.y = qy
-                preq.pose.orientation.z = qz
-                preq.pose.orientation.w = qw
-                pfut = self.set_pose_cli.call_async(preq)
-                t1 = time.monotonic()
-                while not pfut.done() and time.monotonic() - t1 < 3.0:
-                    time.sleep(0.05)
-                if pfut.done() and pfut.result() is not None and pfut.result().success:
-                    break
-                time.sleep(0.2)
-            time.sleep(0.8)
-            return True
+        time.sleep(0.6)
         return bool(fut.done() and fut.result() is not None and fut.result().success)
 
     def render_composite_1080p(
@@ -593,13 +578,13 @@ def _run_storyboard(
                 or 'corridor' in step_low
             ):
                 banner = 'PHASE 2/5 : PIECE #1 - TRANSFERT TIAGO EXCLUSIF BLOC A -> BLOC B'
-                period = 0.14
+                period = 0.26
             elif 'zed' in step_low or 'qc' in step_low or 'inspect' in step_low:
                 banner = 'PHASE 2/5 : PIECE #1 - CONTROLE QUALITE ZED 2 [CONFORME OK]'
-                period = 0.14
+                period = 0.22
             else:
                 banner = 'PHASE 2/5 : PIECE #1 NOMINALE - STOCK -> POSTE A -> TIAGO -> POSTE B -> EXP'
-                period = 0.17
+                period = 0.28
         else:
             if (
                 qual_up in ('DEFECTIVE', 'NON_CONFORMING')
@@ -610,17 +595,17 @@ def _run_storyboard(
                 or 'montrac' in step_low
                 or 'slot_3' in step_low
             ):
-                banner = 'PHASE 3/5 : PIECE #2 ZED 2 [NOK] -> RAIL ZONE B -> REPRISE STAUBLI TX2'
-                period = 0.14
+                banner = 'PHASE 3/5 : PIECE #2 BIAIS +30 deg ZED 2 [NOK] -> RAIL B -> TX2'
+                period = 0.24
             elif (
                 ('tiago' in holder_low and stage_up == 'OP1_DONE')
                 or 'poste a -> poste b' in step_low
             ):
                 banner = 'PHASE 3/5 : PIECE #2 - TRANSFERT TIAGO EXCLUSIF BLOC A -> BLOC B'
-                period = 0.15
+                period = 0.26
             else:
                 banner = 'PHASE 3/5 : PIECE #2 - RE-CONTROLE ZED 2 [OK] & EXPEDITION (2/2)'
-                period = 0.17
+                period = 0.28
 
         ihm_bgr = _grab_playwright_bgr(page)
         write_frame(ihm_bgr, banner, time.monotonic() - t0)
@@ -697,7 +682,7 @@ def main() -> int:
         help='Overview camera pose "x y z roll pitch yaw" in world frame.',
     )
     parser.add_argument('--cam-hfov', type=float, default=1.62)
-    parser.add_argument('--fps', type=int, default=18)
+    parser.add_argument('--fps', type=int, default=20)
     parser.add_argument(
         '--passive',
         action='store_true',
@@ -710,7 +695,7 @@ def main() -> int:
         default=0.20,
         help='Wall seconds between frames in --passive mode.',
     )
-    parser.add_argument('--max-duration', type=float, default=900.0)
+    parser.add_argument('--max-duration', type=float, default=1200.0)
     args = parser.parse_args()
 
     os.environ['GZ_PARTITION'] = args.gz_partition

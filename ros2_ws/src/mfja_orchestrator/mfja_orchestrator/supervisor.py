@@ -55,23 +55,27 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
 
 
 def world_x_to_corridor_progress(wx: float) -> float:
-    """Projette l'abscisse monde Gazebo Salle 315 [-9.0 .. -16.6] vers [0.05 .. 0.95].
+    """Projette l'abscisse monde Gazebo Salle 315 [-9.0 .. -16.72] vers [0.05 .. 0.95].
 
-    Ancres de référence :
+    Ancres physiques DART :
       Stock (-9.00) -> 0.05
       Poste A / Bloc A (-10.45) -> 0.25
       Centre couloir (-12.80) -> 0.50
-      Poste B / Bloc B (-15.10) -> 0.75
-      Expédition (-16.60) -> 0.95
+      Poste B / Bloc B (-15.05) -> 0.75
+      Expédition (-16.48 .. -16.72) -> 0.95
     """
     if wx >= -9.00:
         return 0.05
     if wx >= -10.45:
         return round(_lerp(0.05, 0.25, (-9.00 - wx) / 1.45), 4)
-    if wx >= -15.10:
-        return round(_lerp(0.25, 0.75, (-10.45 - wx) / 4.65), 4)
-    if wx >= -16.60:
-        return round(_lerp(0.75, 0.95, (-15.10 - wx) / 1.50), 4)
+    if wx >= -12.80:
+        return round(_lerp(0.25, 0.50, (-10.45 - wx) / 2.35), 4)
+    if wx >= -15.05:
+        return round(_lerp(0.50, 0.75, (-12.80 - wx) / 2.25), 4)
+    if wx >= -15.12:
+        return 0.75
+    if wx >= -16.48:
+        return round(_lerp(0.75, 0.95, (-15.12 - wx) / 1.36), 4)
     return 0.95
 
 
@@ -440,6 +444,17 @@ class CellSupervisor:
             if self.part_location != "yaskawa_b":
                 self.yaskawa_b_gripper = "open"
 
+            pid = str(data.get("part_id", "")).strip()
+            if pid:
+                replaced = False
+                for idx, existing in enumerate(self.sim_workpieces):
+                    if str(existing.get("part_id", "")).strip() == pid:
+                        self.sim_workpieces[idx] = dict(data)
+                        replaced = True
+                        break
+                if not replaced:
+                    self.sim_workpieces.append(dict(data))
+
     def ingest_sim_workpieces_json(self, raw_json: str) -> None:
         if not raw_json:
             return
@@ -457,8 +472,18 @@ class CellSupervisor:
         with self._lock:
             self._mark_sim_rx()
             self.sim_workpieces = [w for w in items if isinstance(w, dict)]
-            if self.sim_workpieces and not self.sim_active_workpiece:
-                self.ingest_sim_workpiece(self.sim_workpieces[-1])
+            if self.sim_workpieces:
+                active_cand = next(
+                    (
+                        w
+                        for w in reversed(self.sim_workpieces)
+                        if str(w.get("holder", "")).lower() != "expedition"
+                        and "EXPED" not in str(w.get("stage", "")).upper()
+                        and "SHIPPED" not in str(w.get("stage", "")).upper()
+                    ),
+                    self.sim_workpieces[-1],
+                )
+                self.ingest_sim_workpiece(active_cand)
 
     def ingest_sim_joints(self, robot: str, positions_rad: list[float]) -> None:
         if not positions_rad:
@@ -1728,6 +1753,7 @@ class CellSupervisor:
                     "tiagoWorldPose": dict(self.sim_tiago_world_pose),
                     "humanWorldPose": dict(self.sim_human_world_pose),
                     "activeWorkpiece": dict(self.sim_active_workpiece),
+                    "workpieces": [dict(w) for w in self.sim_workpieces],
                     "qcPosteA": dict(qc_a),
                     "qcPosteB": dict(qc_b),
                     "hmiHttpUrl": self.hmi_http_url,

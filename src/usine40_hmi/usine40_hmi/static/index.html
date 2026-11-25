@@ -1343,7 +1343,8 @@
         if (z < -1.0 || (x === 0 && y === 0)) continue;
         const pSvg = worldToSvg(x, y);
         const style = workpieceColor(wp);
-        const rot = style.defect ? 26 : 0;
+        const yawRad = Number(pose.yaw ?? wp.yaw ?? 0);
+        const rot = Math.abs(yawRad) > 0.01 ? (-yawRad * 180 / Math.PI) : (style.defect ? 30 : 0);
         const label = escapeHtml(wp.part_id || 'P');
         html += `<g transform="translate(${pSvg.x.toFixed(1)}, ${pSvg.y.toFixed(1)})">`;
         if (style.defect) {

@@ -7,6 +7,15 @@ interface Room315SynopticProps {
   onSelectEquipment: (id: EquipmentId) => void;
 }
 
+interface SimWorkpieceItem {
+  part_id?: string;
+  stage?: string;
+  holder?: string;
+  quality_status?: string;
+  simulated_defect?: boolean;
+  pose?: { x?: number; y?: number; z?: number; yaw?: number };
+}
+
 function statusStroke(status: EquipmentStatus): string {
   switch (status) {
     case 'active':
@@ -93,27 +102,54 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
   const effA = yaskawaEffector(zoneACx, yaskawaY, snapshot.yaskawaA.poseTarget, 'A');
   const effB = yaskawaEffector(zoneBCx, yaskawaY, snapshot.yaskawaB.poseTarget, 'B');
 
-  const activeWp = snapshot.liveSim?.activeWorkpiece as
-    | { holder?: string; quality_status?: string; simulated_defect?: boolean }
-    | undefined;
+  const activeWp = snapshot.liveSim?.activeWorkpiece as SimWorkpieceItem | undefined;
+  const allWorkpieces = (snapshot.liveSim?.workpieces ?? []) as SimWorkpieceItem[];
   const wpHolder = String(activeWp?.holder ?? '').toLowerCase();
   const partAtStaubli =
-    wpHolder === 'staubli1' || wpHolder === 'staubli' || wpHolder === 'staubli_ee' || wpHolder === 'staubli_fixture';
+    wpHolder === 'staubli1' ||
+    wpHolder === 'staubli' ||
+    wpHolder === 'staubli_ee' ||
+    wpHolder === 'staubli_fixture';
+  const qualUpper = String(activeWp?.quality_status ?? '').toUpperCase();
+  const wpYawRad = Number(activeWp?.pose?.yaw ?? 0);
+  const wpYawDeg = Number.isFinite(wpYawRad) ? (-wpYawRad * 180) / Math.PI : 0;
   const wpIsDefect =
-    Boolean(activeWp?.simulated_defect) ||
-    String(activeWp?.quality_status ?? '').toUpperCase().includes('NON_CONFORM');
-  const partFill = wpIsDefect ? '#E55353' : '#4E93E6';
+    qualUpper.includes('NON_CONFORM') ||
+    qualUpper.includes('NOK') ||
+    (Boolean(activeWp?.simulated_defect) && !qualUpper.includes('CONFORMING'));
+  const wpIsConforming = qualUpper === 'CONFORMING' || qualUpper === 'OK';
+  const partFill = wpIsDefect ? '#E55353' : wpIsConforming ? '#38B87C' : '#4E93E6';
+
+  const stockPartsCount = allWorkpieces.filter((w) => {
+    const h = String(w.holder ?? '').toLowerCase();
+    const px = Number(w.pose?.x ?? 0);
+    const py = Number(w.pose?.y ?? -9);
+    return h === 'stock' || (px > -9.6 && py > -1.45);
+  }).length;
+
+  const shippedPartsCount = allWorkpieces.filter((w) => {
+    const h = String(w.holder ?? '').toLowerCase();
+    const st = String(w.stage ?? '').toUpperCase();
+    const px = Number(w.pose?.x ?? 0);
+    const py = Number(w.pose?.y ?? -9);
+    return (
+      h === 'expedition' ||
+      st.includes('EXPED') ||
+      st.includes('SHIPPED') ||
+      (px < -16.0 && py > -1.45)
+    );
+  }).length;
 
   const tiagoPos = (() => {
     const p = Math.max(0, Math.min(1, snapshot.tiago.corridorProgress));
     const wp = snapshot.liveSim?.tiagoWorldPose;
 
     if (snapshot.simConnected && wp && typeof wp.x === 'number' && typeof wp.y === 'number') {
-      // Empty return along north corridor (Expedition <-> Stock) without docking at Poste A/B
-      if (!snapshot.tiago.carryingPart && wp.y > -1.66 && (p < 0.22 || p > 0.78 || wp.y > -1.60)) {
+      // North corridor spine (wy = -1.60) vs docked facing Poste A / Poste B (wy = -1.97)
+      if (!snapshot.tiago.carryingPart && wp.y > -1.72) {
         const u = Math.max(0, Math.min(1, (-9.0 - wp.x) / 7.6));
-        const baseY = wp.y > -1.35 ? 165 : 94;
-        return { x: 444 + u * 52, y: baseY };
+        const midArc = Math.sin(u * Math.PI) * 24;
+        return { x: 444 + u * 52, y: 94 + midArc };
       }
     }
 
@@ -171,7 +207,6 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           strokeDasharray={isSelected ? '5 3' : undefined}
         />
 
-        {/* Boucle locale fermée Montrac (strictement intra-bloc) */}
         <rect
           x={cx - 120}
           y={railCy - 44}
@@ -213,7 +248,6 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         <circle cx={cx - 102} cy={railCy} r={5.5} fill="#526477" />
         <circle cx={cx + 102} cy={railCy} r={5.5} fill="#526477" />
 
-        {/* 4 stations colorées locales */}
         <rect x={cx - 56} y={railCy - 55} width={22} height={10} rx={2} fill="#C94444" />
         <rect x={cx + 34} y={railCy - 55} width={22} height={10} rx={2} fill="#D9A326" />
         <rect x={cx - 56} y={railCy + 44} width={22} height={10} rx={2} fill="#3578CC" />
@@ -225,7 +259,6 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           Vert
         </text>
 
-        {/* Navette Montrac locale */}
         <g transform={`translate(${shuttle.x}, ${shuttle.y})`}>
           <rect
             x={-16}
@@ -285,6 +318,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
     const handoffY = yaskawaY - 18;
     const elbowX = (baseX + eff.x) / 2 + 16 * dir;
     const elbowY = (yaskawaY + eff.y) / 2 + 8;
+    const partRot = zone === 'B' ? wpYawDeg : 0;
 
     return (
       <g
@@ -306,7 +340,6 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           strokeWidth={isSelected ? 2 : 1.2}
         />
 
-        {/* Point d'échange TIAGo (poste_a_out / poste_b_in) */}
         <circle
           cx={handoffX}
           cy={handoffY}
@@ -338,16 +371,18 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           strokeDasharray="3 2"
         />
         {partOnTable && (
-          <rect
-            x={tablePadX - 7}
-            y={tablePadY - 7}
-            width={14}
-            height={14}
-            rx={1.5}
-            fill="#4E93E6"
-            stroke="#E8EEF5"
-            strokeWidth={1.3}
-          />
+          <g transform={`translate(${tablePadX}, ${tablePadY}) rotate(${partRot.toFixed(1)})`}>
+            <rect
+              x={-7}
+              y={-5}
+              width={14}
+              height={10}
+              rx={1.5}
+              fill={partFill}
+              stroke="#E8EEF5"
+              strokeWidth={1.3}
+            />
+          </g>
         )}
 
         <circle cx={baseX} cy={yaskawaY + 8} r={16} fill="#233142" stroke={stroke} strokeWidth={2.4} />
@@ -399,16 +434,18 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           fill={arm.gripperState === 'holding' ? '#38B87C' : '#99A9BA'}
         />
         {arm.carryingPart && (
-          <rect
-            x={eff.x - 6}
-            y={eff.y - 6}
-            width={12}
-            height={12}
-            rx={1.5}
-            fill="#4E93E6"
-            stroke="#E8EEF5"
-            strokeWidth={1.3}
-          />
+          <g transform={`translate(${eff.x}, ${eff.y}) rotate(${partRot.toFixed(1)})`}>
+            <rect
+              x={-6}
+              y={-5}
+              width={12}
+              height={10}
+              rx={1.5}
+              fill={partFill}
+              stroke="#E8EEF5"
+              strokeWidth={1.3}
+            />
+          </g>
         )}
 
         <text
@@ -485,14 +522,24 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
       <text x="470" y="46" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#38B87C">
         COULOIR TIAGo
       </text>
-      <rect x="435" y="56" width="32" height="18" rx="2" fill="#13233D" stroke="#4E93E6" strokeWidth="1" />
-      <text x="451" y="68" textAnchor="middle" fontSize="7.5" fontWeight="700" fill="#99C2F7">
+      <rect x="435" y="54" width="32" height="22" rx="2" fill="#13233D" stroke="#4E93E6" strokeWidth="1" />
+      <text x="451" y="65" textAnchor="middle" fontSize="7.2" fontWeight="700" fill="#99C2F7">
         STOCK
       </text>
-      <rect x="473" y="56" width="32" height="18" rx="2" fill="#102920" stroke="#38B87C" strokeWidth="1" />
-      <text x="489" y="68" textAnchor="middle" fontSize="7.5" fontWeight="700" fill="#86EFAC">
+      {stockPartsCount > 0 && (
+        <rect x="446" y="68" width="10" height="6" rx="1" fill="#4E93E6" stroke="#E8EEF5" strokeWidth="0.9" />
+      )}
+      <rect x="473" y="54" width="32" height="22" rx="2" fill="#102920" stroke="#38B87C" strokeWidth="1" />
+      <text x="489" y="65" textAnchor="middle" fontSize="7.2" fontWeight="700" fill="#86EFAC">
         EXPÉD.
       </text>
+      {shippedPartsCount >= 1 && (
+        <rect x="478" y="68" width="9" height="6" rx="1" fill="#38B87C" stroke="#E8EEF5" strokeWidth="0.9" />
+      )}
+      {shippedPartsCount >= 2 && (
+        <rect x="490" y="68" width="9" height="6" rx="1" fill="#38B87C" stroke="#E8EEF5" strokeWidth="0.9" />
+      )}
+
       <text x="470" y="236" textAnchor="middle" fontSize="8.5" fontFamily="monospace" fill="#687A8C">
         AUCUN
       </text>
@@ -597,16 +644,18 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         <circle cx={zoneBCx + 16} cy={104} r={9} fill="#C49E38" />
         <line x1={zoneBCx + 16} y1={104} x2={zoneBCx - 20} y2={104} stroke="#C49E38" strokeWidth={5} strokeLinecap="round" />
         {partAtStaubli && (
-          <rect
-            x={zoneBCx - 26}
-            y={98}
-            width={12}
-            height={12}
-            rx={1.5}
-            fill={partFill}
-            stroke="#E8EEF5"
-            strokeWidth={1.3}
-          />
+          <g transform={`translate(${zoneBCx - 20}, 104) rotate(${wpYawDeg.toFixed(1)})`}>
+            <rect
+              x={-6}
+              y={-5}
+              width={12}
+              height={10}
+              rx={1.5}
+              fill={partFill}
+              stroke="#E8EEF5"
+              strokeWidth={1.3}
+            />
+          </g>
         )}
         <text x={zoneBCx} y={138} textAnchor="middle" fontSize="10" fill="#99A9BA">
           Stäubli TX2 (Reprise)
@@ -629,13 +678,25 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
         'montrac_b',
         shuttleB,
         snapshot.montracB.shuttleId,
-        snapshot.montracB.partPresent,
+        snapshot.montracB.partPresent && !partAtStaubli,
         snapshot.montracB.status,
         snapshot.montracB.watchdogOk
       )}
 
-      {renderYaskawa(zoneACx, effA, 'A', snapshot.yaskawaA, snapshot.partLocation === 'table_a')}
-      {renderYaskawa(zoneBCx, effB, 'B', snapshot.yaskawaB, snapshot.partLocation === 'table_b')}
+      {renderYaskawa(
+        zoneACx,
+        effA,
+        'A',
+        snapshot.yaskawaA,
+        snapshot.partLocation === 'table_a' && stockPartsCount === 0
+      )}
+      {renderYaskawa(
+        zoneBCx,
+        effB,
+        'B',
+        snapshot.yaskawaB,
+        snapshot.partLocation === 'table_b' && wpHolder !== 'expedition'
+      )}
 
       {/* Trajectoire permanente de liaison exclusive Bloc A <-> Bloc B par TIAGo */}
       <g aria-label="Trajectoire TIAGo Bloc A vers Bloc B">
@@ -647,10 +708,10 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
           strokeDasharray="6 4"
         />
         <path
-          d="M 470 88 L 470 326"
+          d="M 451 78 L 378 326 M 562 326 L 489 78"
           fill="none"
-          stroke="rgba(56, 184, 124, 0.45)"
-          strokeWidth="1.4"
+          stroke="rgba(56, 184, 124, 0.35)"
+          strokeWidth="1.3"
           strokeDasharray="4 4"
         />
         <rect x="380" y="388" width="180" height="22" rx="3" fill="#132220" stroke="#38B87C" strokeWidth="1" />
@@ -697,7 +758,7 @@ export const Room315Synoptic: React.FC<Room315SynopticProps> = ({
             width={12}
             height={12}
             rx={1.5}
-            fill="#4E93E6"
+            fill={partFill}
             stroke="#E8EEF5"
             strokeWidth={1.3}
           />

@@ -874,7 +874,9 @@ class ProductionOrchestratorNode(Node):
         def _poste_b_op2():
             goal = ExecuteManipulation.Goal()
             goal.station_id = 'poste_b'
-            goal.operation = 'OP2_CONDITION_AND_STAGE'
+            goal.operation = (
+                'OP2_CONDITION_AND_STAGE_SKEW' if simulated_defect else 'OP2_CONDITION_AND_STAGE'
+            )
             goal.part_id = part_id
             goal.speed_scale = float(self._manip_speed_scale)
             return self._call_action_sync(

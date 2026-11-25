@@ -201,8 +201,8 @@ class TestSlotsAndSafety:
         assert detect_nearest_slot(0.0, 0.0, DEFAULT_SLOTS['right']) == ''
 
     def test_clamp_speed_defaults_and_bounds(self) -> None:
-        assert clamp_speed(0.0) == pytest.approx(0.45)
-        assert clamp_speed(-1.0) == pytest.approx(0.45)
+        assert clamp_speed(0.0) == pytest.approx(0.24)
+        assert clamp_speed(-1.0) == pytest.approx(0.24)
         assert clamp_speed(0.02) == pytest.approx(0.10)
         assert clamp_speed(5.0) == pytest.approx(0.85)
         assert clamp_speed(0.35) == pytest.approx(0.35)
@@ -253,7 +253,7 @@ class TestSlotsAndSafety:
         assert params['world_name'] == 'usine40_room315'
         assert params['left_shuttle_name'] == 'room315_left_shuttle_1'
         assert params['right_shuttle_name'] == 'room315_right_shuttle_1'
-        assert params['default_shuttle_speed_mps'] == pytest.approx(0.45)
+        assert params['default_shuttle_speed_mps'] == pytest.approx(0.24)
 
         forbidden_keys = {
             'transfer_carriage_entity',
@@ -266,6 +266,13 @@ class TestSlotsAndSafety:
             'bridge_rate_hz',
         }
         assert forbidden_keys.isdisjoint(params.keys())
+
+    def test_zero_workpiece_set_entity_pose_calls_in_montrac(self) -> None:
+        pkg_dir = Path(__file__).resolve().parents[1] / 'usine40_montrac'
+        for py_file in pkg_dir.glob('*.py'):
+            src = py_file.read_text(encoding='utf-8')
+            assert 'SetEntityPose' not in src, f'Forbidden SetEntityPose in {py_file.name}'
+            assert '/set_pose' not in src, f'Forbidden /set_pose in {py_file.name}'
 
 
 def _parse_simple_yaml_scalars(text: str) -> dict[str, object]:

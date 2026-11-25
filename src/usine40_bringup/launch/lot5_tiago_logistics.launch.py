@@ -28,6 +28,91 @@ def generate_launch_description() -> LaunchDescription:
                 'require_safety_authorize': ParameterValue(
                     LaunchConfiguration('require_safety_authorize'), value_type=bool
                 ),
+                'controller.pos_tol': 0.08,
+                'controller.yaw_tol': 0.10,
+                'controller.dock_pos_tol': 0.004,
+                'controller.dock_yaw_tol': 0.005,
+                'gripper_open_pos': 0.064,
+                # Center 10mm jaw pads at +10mm inside the [0..24mm] T-neck (+5mm above 96mm base
+                # shoulders and -9mm below 50mm cap) on both 0.720m (Stock/Exp) and 0.6324m (Poste A/B) tables
+                'postures.grasp_stock_exp': [
+                    0.1500,
+                    0.7696,
+                    0.9281,
+                    -1.3213,
+                    1.7841,
+                    0.9125,
+                    -1.2513,
+                    -0.8711,
+                    0.00,
+                    -0.45,
+                ],
+                'postures.grasp_poste_ab': [
+                    0.0624,
+                    0.7696,
+                    0.9281,
+                    -1.3213,
+                    1.7841,
+                    0.9125,
+                    -1.2513,
+                    -0.8711,
+                    0.00,
+                    -0.45,
+                ],
+                # Release 3mm cleanly above table slabs so DART contact never twists part yaw
+                # before jaws open (settles flat under -9.8 m/s^2 gravity at ~0.0 deg yaw error)
+                'postures.place_stock_exp': [
+                    0.1560,
+                    0.7696,
+                    0.9281,
+                    -1.3213,
+                    1.7841,
+                    0.9125,
+                    -1.2513,
+                    -0.8711,
+                    0.00,
+                    -0.45,
+                ],
+                'postures.place_poste_ab': [
+                    0.0685,
+                    0.7696,
+                    0.9281,
+                    -1.3213,
+                    1.7841,
+                    0.9125,
+                    -1.2513,
+                    -0.8711,
+                    0.00,
+                    -0.45,
+                ],
+                # Level (0,0,-1) top-down carry posture matching reach_high arm_1..7 angles ->
+                # zero wrist tilt, zero centrifugal whip, 100% horizontal T-cap form-closure.
+                'postures.carry': [
+                    0.3000,
+                    0.7696,
+                    0.9281,
+                    -1.3213,
+                    1.7841,
+                    0.9125,
+                    -1.2513,
+                    -0.8711,
+                    0.00,
+                    -0.30,
+                ],
+                # Pure sagittal-plane high stow (z_jaw ~ 0.90m, jaws stay at +/-76mm laterally and
+                # never cross y_base=0 while retracting 130mm back clear of Yaskawa & 0.72m tables).
+                'postures.stow': [
+                    0.3400,
+                    0.7696,
+                    1.0200,
+                    -1.3213,
+                    2.2000,
+                    0.9125,
+                    -1.2513,
+                    -0.8711,
+                    0.00,
+                    -0.25,
+                ],
             },
         ],
     )

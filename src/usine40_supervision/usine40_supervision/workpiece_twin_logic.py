@@ -232,6 +232,20 @@ def yaw_from_quaternion(x: float, y: float, z: float, w: float) -> float:
     return float(math.atan2(siny_cosp, cosy_cosp))
 
 
+def rpy_from_quaternion(x: float, y: float, z: float, w: float) -> Tuple[float, float, float]:
+    sinr_cosp = 2.0 * (w * x + y * z)
+    cosr_cosp = 1.0 - 2.0 * (x * x + y * y)
+    roll = math.atan2(sinr_cosp, cosr_cosp)
+
+    sinp = max(-1.0, min(1.0, 2.0 * (w * y - z * x)))
+    pitch = math.asin(sinp)
+
+    siny_cosp = 2.0 * (w * z + x * y)
+    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
+    yaw = math.atan2(siny_cosp, cosy_cosp)
+    return (float(roll), float(pitch), float(yaw))
+
+
 def fk_yaskawa_gripper_pose6d(
     base_pose: Pose4D,
     joints: Sequence[float],
@@ -437,6 +451,7 @@ class WorkpieceTwinEngine:
 
         self.workpieces: Dict[str, WorkpieceRecord] = {}
         self.active_part_id: Optional[str] = None
+        self.physics_poses6d: Dict[str, Pose6D] = {}
 
         self.tiago_pose: Optional[Pose4D] = None
         self.left_shuttle_pose: Optional[Pose4D] = None
@@ -454,6 +469,22 @@ class WorkpieceTwinEngine:
 
     def update_tiago_pose(self, x: float, y: float, z: float, yaw: float) -> None:
         self.tiago_pose = (float(x), float(y), float(z), float(yaw))
+
+    def update_physics_pose6d(self, part_id: str, pose6d: Pose6D) -> None:
+        """Record authoritative 6-DOF Gazebo DART physics pose for a spawned workpiece."""
+        p6 = (
+            float(pose6d[0]),
+            float(pose6d[1]),
+            float(pose6d[2]),
+            float(pose6d[3]),
+            float(pose6d[4]),
+            float(pose6d[5]),
+        )
+        self.physics_poses6d[part_id] = p6
+        rec = self.workpieces.get(part_id)
+        if rec is not None:
+            rec.pose6d = p6
+            rec.pose = (p6[0], p6[1], p6[2], p6[5])
 
     def update_left_shuttle_pose(self, x: float, y: float, z: float, yaw: float) -> None:
         self.left_shuttle_pose = (float(x), float(y), float(z), float(yaw))
@@ -604,10 +635,11 @@ class WorkpieceTwinEngine:
 
         if cmd in ('RESET', 'RESET_ALL', 'CLEAR_ALL'):
             self.workpieces.clear()
+            self.physics_poses6d.clear()
             self.active_part_id = None
             self._blend_from_pose6d = None
             self._blend_part_id = None
-            return True, 'Cleared all workpieces and hid Gazebo visual variants', None
+            return True, 'Cleared all workpieces', None
 
         if not part_id:
             return False, 'part_id is required', None
@@ -722,7 +754,10 @@ class WorkpieceTwinEngine:
             self._blend_from_pose6d = None
             self._blend_part_id = None
 
-        p6 = self._apply_handoff_blend(part_id, target_p6)
+        if part_id in self.physics_poses6d:
+            p6 = self.physics_poses6d[part_id]
+        else:
+            p6 = self._apply_handoff_blend(part_id, target_p6)
         rec.pose6d = p6
         rec.pose = (p6[0], p6[1], p6[2], p6[5])
         return True, f'Executed {cmd} on {part_id} (holder={rec.holder}, stage={rec.stage})', rec
@@ -753,12 +788,15 @@ class WorkpieceTwinEngine:
         )
 
     def refresh_active_pose(self) -> Optional[WorkpieceRecord]:
-        """Recompute the active workpiece pose from its current holder."""
+        """Return the active workpiece record with DART physics pose (or offline FK fallback)."""
         if not self.active_part_id or self.active_part_id not in self.workpieces:
             return None
         rec = self.workpieces[self.active_part_id]
-        target_p6 = self.resolve_holder_pose6d(rec.holder)
-        p6 = self._apply_handoff_blend(rec.part_id, target_p6)
+        if rec.part_id in self.physics_poses6d:
+            p6 = self.physics_poses6d[rec.part_id]
+        else:
+            target_p6 = self.resolve_holder_pose6d(rec.holder)
+            p6 = self._apply_handoff_blend(rec.part_id, target_p6)
         rec.pose6d = p6
         rec.pose = (p6[0], p6[1], p6[2], p6[5])
         return rec

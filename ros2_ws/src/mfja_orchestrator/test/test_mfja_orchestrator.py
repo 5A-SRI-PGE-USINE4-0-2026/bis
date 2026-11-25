@@ -267,10 +267,11 @@ class TestMfjaSupervisorAndTopology(unittest.TestCase):
 
     def test_tiago_parked_poses_persist_without_snap_to_center(self) -> None:
         for wx, wy, expected_p in (
-            (-9.00, -1.55, 0.05),   # Stock
-            (-10.45, -1.85, 0.25),  # Poste A parked
-            (-15.10, -1.85, 0.75),  # Poste B parked
-            (-16.60, -1.55, 0.95),  # Expedition parked
+            (-9.00, -1.60, 0.05),   # Stock
+            (-10.45, -1.97, 0.25),  # Poste A parked
+            (-15.05, -1.97, 0.75),  # Poste B parked
+            (-16.48, -1.60, 0.95),  # Expedition P01
+            (-16.72, -1.60, 0.95),  # Expedition P02
         ):
             self.sup.ingest_sim_tiago_pose(wx, wy, 0.0, -1.5708)
             for _ in range(10):
@@ -279,6 +280,33 @@ class TestMfjaSupervisorAndTopology(unittest.TestCase):
             self.assertAlmostEqual(snap["tiago"]["corridorProgress"], expected_p, places=2)
             self.assertAlmostEqual(snap["liveSim"]["tiagoWorldPose"]["x"], wx, places=2)
             self.assertAlmostEqual(snap["liveSim"]["tiagoWorldPose"]["y"], wy, places=2)
+
+        # Multi-workpiece DART physics poses (shipped P01 + skewed P02 at +30 deg on Poste B)
+        self.sup.ingest_sim_workpieces_json(
+            json.dumps(
+                [
+                    {
+                        "part_id": "P01",
+                        "stage": "EXPEDITION",
+                        "holder": "expedition",
+                        "quality_status": "CONFORMING",
+                        "pose": {"x": -16.48, "y": -1.02, "z": 0.72, "yaw": 0.0},
+                    },
+                    {
+                        "part_id": "P02",
+                        "stage": "POSTE_B_QC",
+                        "holder": "poste_b_fixture",
+                        "quality_status": "NON_CONFORMING",
+                        "simulated_defect": True,
+                        "pose": {"x": -14.75, "y": -2.95, "z": 0.6324, "yaw": 0.5236},
+                    },
+                ]
+            )
+        )
+        snap_wp = self.sup.to_cell_snapshot()
+        self.assertEqual(len(snap_wp["liveSim"]["workpieces"]), 2)
+        self.assertEqual(snap_wp["liveSim"]["activeWorkpiece"]["part_id"], "P02")
+        self.assertAlmostEqual(snap_wp["liveSim"]["activeWorkpiece"]["pose"]["yaw"], 0.5236, places=3)
 
     def test_topological_validation_rejects_conveyor_ab_and_accepts_tiago(self) -> None:
         bad = self.sup.evaluate_natural_language(

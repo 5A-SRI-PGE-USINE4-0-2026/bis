@@ -68,9 +68,9 @@ production_orchestrator_node:
     popf_binary_path: ""
     popf_timeout_sec: 8.0
     tiago_a_to_b_mission: "PICK_POSTE_A_DELIVER_POSTE_B"
-    montrac_speed_mps: 0.85
-    manipulation_speed_scale: 1.45
-    camera_settle_sec: 2.0
+    montrac_speed_mps: 0.24
+    manipulation_speed_scale: 1.0
+    camera_settle_sec: 1.6
     action_server_wait_timeout_sec: 15.0
     action_goal_timeout_sec: 360.0
     service_call_timeout_sec: 15.0

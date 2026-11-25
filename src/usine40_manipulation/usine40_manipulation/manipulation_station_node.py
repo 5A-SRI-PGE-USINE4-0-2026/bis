@@ -532,9 +532,9 @@ class ManipulationStationNode(Node):
         goal_handle: Any,
     ) -> tuple[bool, str]:
         target_m = (
-            runtime.config.gripper.open_position_m
+            max(float(runtime.config.gripper.open_position_m), 0.044)
             if action == 'open'
-            else runtime.config.gripper.close_position_m
+            else float(runtime.config.gripper.close_position_m)
         )
         msg = Float64()
         msg.data = float(target_m)
@@ -605,6 +605,18 @@ class ManipulationStationNode(Node):
         if not ok:
             self._command_hold_position(runtime)
             return False, wait_msg
+
+        # Closed-loop DART PID joint convergence settle before gripper open/close
+        if runtime.latest_positions is not None:
+            settle_deadline = self._now_sec() + 0.45
+            while self._now_sec() < settle_deadline:
+                if self._is_estop_active():
+                    self._command_hold_position(runtime)
+                    return False, 'Aborted: E-Stop active'
+                cur_q = runtime.latest_positions
+                if cur_q is None or max(abs(a - b) for a, b in zip(cur_q, q_target)) < 0.022:
+                    break
+                time.sleep(0.015)
         return True, ''
 
     # ------------------------------------------------------------------
@@ -829,6 +841,17 @@ class ManipulationStationNode(Node):
                 return result
             finally:
                 runtime.active_motion = False
+                if self._require_safety_auth and self._safety_auth_client.service_is_ready():
+                    rel_req = AuthorizeAction.Request()
+                    rel_req.requester = f'manipulation_{runtime.config.station_id}'
+                    rel_req.action_type = 'release_lock'
+                    rel_req.target_zone = runtime.config.station_id
+                    rel_req.part_id = goal.part_id
+                    rel_req.payload_json = runtime.config.station_id
+                    try:
+                        self._safety_auth_client.call_async(rel_req)
+                    except Exception:
+                        pass
 
 
 def main(args: list[str] | None = None) -> None:

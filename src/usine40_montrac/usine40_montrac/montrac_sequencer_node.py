@@ -237,7 +237,7 @@ class MontracSequencerNode(Node):
         self.declare_parameter('left_shuttle_holder', 'left_shuttle_1')
         self.declare_parameter('right_shuttle_holder', 'right_shuttle_1')
 
-        self.declare_parameter('default_shuttle_speed_mps', 0.45)
+        self.declare_parameter('default_shuttle_speed_mps', 0.24)
         self.declare_parameter('min_shuttle_speed_mps', 0.10)
         self.declare_parameter('max_shuttle_speed_mps', 0.85)
 

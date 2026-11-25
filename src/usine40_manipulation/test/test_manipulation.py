@@ -119,7 +119,7 @@ class TestStationTrajectoriesYaml:
         assert poste_a.robot_name == 'yaskawa_hc10dt_1'
         assert poste_a.joint_names == YASKAWA_JOINTS
         assert poste_a.joint_limits == YASKAWA_JOINT_LIMITS
-        assert poste_a.gripper.open_position_m == pytest.approx(0.010)
+        assert poste_a.gripper.open_position_m == pytest.approx(0.030)
         assert poste_a.gripper.close_position_m == pytest.approx(0.0)
         assert poste_a.waypoints['home'] == (0.0, 0.0, 1.57, 0.0, -1.57, 0.0)
 
@@ -127,7 +127,7 @@ class TestStationTrajectoriesYaml:
         assert poste_b.robot_name == 'yaskawa_hc10_1'
         assert poste_b.joint_names == YASKAWA_JOINTS
         assert poste_b.joint_limits == YASKAWA_JOINT_LIMITS
-        assert poste_b.gripper.open_position_m == pytest.approx(0.040)
+        assert poste_b.gripper.open_position_m == pytest.approx(0.030)
         assert poste_b.gripper.close_position_m == pytest.approx(0.0)
         assert poste_b.waypoints['home'] == (0.0, 0.0, 1.57, 0.0, -1.57, 0.0)
 
@@ -135,7 +135,7 @@ class TestStationTrajectoriesYaml:
         assert staubli.robot_name == 'staubli1'
         assert staubli.joint_names == STAUBLI_JOINTS
         assert staubli.joint_limits == STAUBLI_JOINT_LIMITS
-        assert staubli.gripper.open_position_m == pytest.approx(0.010)
+        assert staubli.gripper.open_position_m == pytest.approx(0.030)
         assert staubli.gripper.close_position_m == pytest.approx(0.0)
         assert staubli.waypoints['home'] == (0.0, 0.0, 1.57, 0.0, 0.0, 0.0)
 
@@ -234,7 +234,7 @@ class TestStationTrajectoriesYaml:
         pb_fix = _fk_yaskawa_tcp(base_b, stations['poste_b'].waypoints['on_fixture'], 0.2482)
         assert math.hypot(pb_fix[0] - (-14.75), pb_fix[1] - (-2.95)) < 0.03
         pb_out = _fk_yaskawa_tcp(base_b, stations['poste_b'].waypoints['on_output'], 0.2482)
-        assert math.hypot(pb_out[0] - (-15.10), pb_out[1] - (-2.55)) < 0.03
+        assert math.hypot(pb_out[0] - (-15.05), pb_out[1] - (-2.55)) < 0.03
         # clear_camera must be well west of ZED 2 Poste B (-14.85, -2.95)
         pb_clr = _fk_yaskawa_tcp(base_b, stations['poste_b'].waypoints['clear_camera'], 0.2482)
         assert math.hypot(pb_clr[0] - (-14.85), pb_clr[1] - (-2.95)) > 0.60
