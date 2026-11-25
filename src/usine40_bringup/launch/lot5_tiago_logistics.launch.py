@@ -32,6 +32,7 @@ def generate_launch_description() -> LaunchDescription:
                 'controller.yaw_tol': 0.10,
                 'controller.dock_pos_tol': 0.004,
                 'controller.dock_yaw_tol': 0.005,
+                'carry_offset': [0.580, 0.0, 0.920],
                 'gripper_open_pos': 0.064,
                 # Center 10mm jaw pads at +10mm inside the [0..24mm] T-neck (+5mm above 96mm base
                 # shoulders and -9mm below 50mm cap) on both 0.720m (Stock/Exp) and 0.6324m (Poste A/B) tables
@@ -99,14 +100,14 @@ def generate_launch_description() -> LaunchDescription:
                     0.00,
                     -0.30,
                 ],
-                # Pure sagittal-plane high stow (z_jaw ~ 0.90m, jaws stay at +/-76mm laterally and
-                # never cross y_base=0 while retracting 130mm back clear of Yaskawa & 0.72m tables).
+                # Pure sagittal-plane high stow (z_arm >= 0.85m, max_r_xy = 0.509m, >= 22.2 cm 3D
+                # clearance from all carters/walls and >= 13.1 cm from all tables across 360 deg).
                 'postures.stow': [
                     0.3400,
                     0.7696,
-                    1.0200,
+                    1.0600,
                     -1.3213,
-                    2.2000,
+                    2.3200,
                     0.9125,
                     -1.2513,
                     -0.8711,

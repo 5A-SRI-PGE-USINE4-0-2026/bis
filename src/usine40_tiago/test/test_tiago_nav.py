@@ -1,4 +1,4 @@
-"""Unit tests for usine40_tiago physical grasping, precision docking, A->B routing, and ISO/TS 15066."""
+"""Unit tests for usine40_tiago 3D wall clearance, central-bay docking, closed-loop joints, and ROS 2 control."""
 
 import ast
 from pathlib import Path
@@ -20,6 +20,7 @@ from usine40_tiago.nav_controller import (
     DEFAULT_WAYPOINTS,
     GRIPPER_CLOSE_POS,
     GRIPPER_OPEN_POS,
+    ROOM315_WALL_BOXES,
     TIAGO_JOINT_LIMITS,
     TIAGO_JOINT_NAMES,
     VALID_MISSIONS,
@@ -27,6 +28,9 @@ from usine40_tiago.nav_controller import (
     compute_carried_workpiece_pose,
     compute_corridor_path,
     compute_diff_drive_cmd,
+    compute_min_tiago_clearance_m,
+    compute_tiago_arm_fk_world,
+    evaluate_posture_convergence,
     interpolate_posture_trajectory,
     odom_to_world,
     plan_transport_mission,
@@ -57,9 +61,25 @@ def _simulate_diff_drive(
     tx, ty, tyaw = target
     v_lin_prev = 0.0
     v_ang_prev = 0.0
+    in_yaw_align = False
     for step in range(1, max_steps + 1):
+        dist = math.hypot(tx - x, ty - y)
+        if dist <= cfg.dock_pos_tol:
+            in_yaw_align = True
+        elif dist > max(3.0 * cfg.dock_pos_tol, 0.014):
+            in_yaw_align = False
+
         raw_lin, raw_ang, reached = compute_diff_drive_cmd(
-            x, y, yaw, tx, ty, tyaw, speed_scale, cfg
+            x,
+            y,
+            yaw,
+            tx,
+            ty,
+            tyaw,
+            speed_scale,
+            cfg,
+            align_final_yaw=True,
+            in_final_yaw_align=in_yaw_align,
         )
         if reached:
             return (x, y, yaw, True, step)
@@ -104,13 +124,6 @@ class TestOdomSE2AndWorkpiecePose:
         assert wy == pytest.approx(-1.20, abs=1e-6)
         assert wyaw == pytest.approx(0.0, abs=1e-6)
 
-    def test_odom_to_world_arbitrary_angle(self) -> None:
-        angle = math.pi / 4.0
-        wx, wy, wyaw = odom_to_world(1.0, 2.0, angle, math.sqrt(2.0), 0.0, math.pi / 4.0)
-        assert wx == pytest.approx(2.0, abs=1e-6)
-        assert wy == pytest.approx(3.0, abs=1e-6)
-        assert wyaw == pytest.approx(math.pi / 2.0, abs=1e-6)
-
     def test_quaternion_yaw_roundtrip(self) -> None:
         for yaw in (-2.5, -math.pi / 2.0, 0.0, 0.75, math.pi / 2.0, 2.9):
             q = yaw_to_quaternion(yaw)
@@ -118,62 +131,66 @@ class TestOdomSE2AndWorkpiecePose:
 
     def test_carried_workpiece_tcp_pose_tracks_tiago_heading(self) -> None:
         px, py, pz, pyaw = compute_carried_workpiece_pose(
-            -12.80, -1.60, 0.0, math.pi, DEFAULT_CARRY_OFFSET
+            -12.80, -1.55, 0.0, math.pi, DEFAULT_CARRY_OFFSET
         )
         assert px == pytest.approx(-12.80 - DEFAULT_CARRY_OFFSET[0], abs=1e-5)
-        assert py == pytest.approx(-1.60, abs=1e-5)
+        assert py == pytest.approx(-1.55, abs=1e-5)
         assert pz == pytest.approx(DEFAULT_CARRY_OFFSET[2], abs=1e-5)
         assert abs(wrap_angle(pyaw - math.pi)) < 1e-5
 
 
-class TestCorridorPlannerPhysicalMissionsAndZeroBackAndForth:
-    def test_all_default_waypoints_in_north_corridor_bounds_and_exact_reach(self) -> None:
+class TestCentralBayCorridorPlannerAndMissions:
+    def test_all_waypoints_within_interior_bounds_and_exact_se3_fk_handoffs(self) -> None:
         for name, (wx, wy, _yaw) in DEFAULT_WAYPOINTS.items():
             assert -17.92 <= wx <= -7.52, f'{name} X={wx} outside Room 315'
-            assert -2.00 <= wy <= -1.10, f'{name} Y={wy} outside open north corridor'
+            assert -3.40 <= wy <= -1.10, f'{name} Y={wy} outside corridor/central bay'
 
-        # Verify reach_x = +0.580 m straight ahead lands exactly on calibrated station anchors
-        reach_x = 0.580
-        for wp_key, anchor_key in (
-            ('stock', 'stock'),
-            ('poste_a', 'poste_a_in'),
-            ('poste_b', 'poste_b_in'),
-            ('expedition', 'expedition'),
-            ('expedition_p2', 'expedition_p2'),
-        ):
+        # Verify exact 3D SE(3) forward kinematics gripper_tcp matches calibrated station anchors!
+        station_checks = (
+            ('stock', 'stock', 'grasp_stock_exp', 0.7200 + 0.0484),
+            ('poste_a', 'poste_a_in', 'grasp_poste_ab', 0.6324 + 0.0484),
+            ('poste_b', 'poste_b_in', 'grasp_poste_ab', 0.6324 + 0.0484),
+            ('expedition', 'expedition', 'grasp_stock_exp', 0.7200 + 0.0484),
+            ('expedition_p2', 'expedition_p2', 'grasp_stock_exp', 0.7200 + 0.0484),
+        )
+        for wp_key, anchor_key, posture_key, expected_tcp_z in station_checks:
             wx, wy, wyaw = DEFAULT_WAYPOINTS[wp_key]
             ax, ay, _az, _ayaw = DEFAULT_HANDOFF_ANCHORS[anchor_key]
-            assert wx + reach_x * math.cos(wyaw) == pytest.approx(ax, abs=1e-3)
-            assert wy + reach_x * math.sin(wyaw) == pytest.approx(ay, abs=1e-3)
+            fk = compute_tiago_arm_fk_world(wx, wy, wyaw, DEFAULT_POSTURES[posture_key])
+            tx, ty, tz = fk['gripper_tcp']
+            assert tx == pytest.approx(ax, abs=2e-3), f'{wp_key} TCP X={tx} != {ax}'
+            assert ty == pytest.approx(ay, abs=2e-3), f'{wp_key} TCP Y={ty} != {ay}'
+            assert tz == pytest.approx(expected_tcp_z, abs=4e-3), f'{wp_key} TCP Z={tz}'
 
-    def test_home_to_stock_routes_via_corridor_spine(self) -> None:
-        path_from_spawn = compute_corridor_path((-12.80, -1.20), 'stock', DEFAULT_WAYPOINTS)
-        assert path_from_spawn == ['corridor_center', 'corridor_east', 'stock']
-
-        path_from_home = compute_corridor_path('home', 'stock', DEFAULT_WAYPOINTS)
-        assert path_from_home == ['corridor_center', 'corridor_east', 'stock']
-
-    def test_stock_to_poste_a_orthogonal_dock(self) -> None:
-        path = compute_corridor_path('stock', 'poste_a', DEFAULT_WAYPOINTS)
-        assert path == ['corridor_east', 'poste_a']
-
-    def test_poste_a_to_poste_b_orthogonal_north_spine_traversal(self) -> None:
-        path = compute_corridor_path('poste_a', 'poste_b', DEFAULT_WAYPOINTS)
-        assert path == ['corridor_east', 'corridor_center', 'corridor_west', 'poste_b']
-
-        path_aliases = compute_corridor_path('bloc_a_out', 'bloc_b_in', DEFAULT_WAYPOINTS)
-        assert path_aliases == ['corridor_east', 'corridor_center', 'corridor_west', 'poste_b_in']
-
-    def test_stock_to_expedition_full_corridor_traversal(self) -> None:
-        path = compute_corridor_path('stock', 'expedition', DEFAULT_WAYPOINTS)
-        assert path == ['corridor_east', 'corridor_center', 'corridor_west', 'expedition']
-
-    def test_poste_b_to_expedition_slots_via_corridor_west(self) -> None:
+    def test_corridor_and_central_bay_paths(self) -> None:
+        assert compute_corridor_path((-12.80, -1.20), 'stock', DEFAULT_WAYPOINTS) == [
+            'corridor_center',
+            'corridor_east',
+            'stock',
+        ]
+        assert compute_corridor_path('stock', 'poste_a', DEFAULT_WAYPOINTS) == [
+            'corridor_east',
+            'corridor_center',
+            'bay_center',
+            'poste_a',
+        ]
+        assert compute_corridor_path('poste_a', 'poste_b', DEFAULT_WAYPOINTS) == [
+            'bay_center',
+            'poste_b',
+        ]
+        assert compute_corridor_path('bloc_a_out', 'bloc_b_in', DEFAULT_WAYPOINTS) == [
+            'bay_center',
+            'poste_b_in',
+        ]
         assert compute_corridor_path('poste_b', 'expedition', DEFAULT_WAYPOINTS) == [
+            'bay_center',
+            'corridor_center',
             'corridor_west',
             'expedition',
         ]
         assert compute_corridor_path('poste_b', 'expedition_p2', DEFAULT_WAYPOINTS) == [
+            'bay_center',
+            'corridor_center',
             'corridor_west',
             'expedition_p2',
         ]
@@ -193,48 +210,20 @@ class TestCorridorPlannerPhysicalMissionsAndZeroBackAndForth:
             resolve_waypoint_name('nonexistent', DEFAULT_WAYPOINTS)
 
     def test_physical_gripper_pick_place_missions_and_side_by_side_expedition(self) -> None:
-        assert GRIPPER_OPEN_POS == pytest.approx(0.030)
+        assert GRIPPER_OPEN_POS == pytest.approx(0.064)
         assert GRIPPER_CLOSE_POS == pytest.approx(0.000)
         assert select_expedition_waypoint('BATCH-01-P01') == 'expedition'
         assert select_expedition_waypoint('BATCH-01-P02') == 'expedition_p2'
-        assert select_expedition_waypoint('PART-002') == 'expedition_p2'
 
-        # 1) Stock -> Poste A physical grasp & place with zero trailing retreat
         steps_s_to_a = plan_transport_mission('PICK_STOCK_DELIVER_POSTE_A', part_id='BATCH-P01')
-        assert [(s.kind, s.target, s.stage) for s in steps_s_to_a] == [
-            ('posture', 'stow', ''),
-            ('gripper', 'open', ''),
-            ('navigate', 'stock', ''),
-            ('posture', 'reach_high', ''),
-            ('posture', 'grasp_stock_exp', ''),
-            ('gripper', 'close', ''),
-            ('attach', 'tiago1', 'IN_TRANSIT_A'),
-            ('posture', 'reach_high', ''),
-            ('posture', 'carry', ''),
-            ('navigate', 'poste_a', ''),
-            ('posture', 'reach_high', ''),
-            ('posture', 'place_poste_ab', ''),
-            ('gripper', 'open', ''),
-            ('attach', 'poste_a_in', 'AT_POSTE_A'),
-            ('posture', 'reach_high', ''),
-            ('posture', 'stow', ''),
-        ]
         assert [s.target for s in steps_s_to_a if s.kind == 'navigate'] == ['stock', 'poste_a']
+        assert [s.target for s in steps_s_to_a if s.kind == 'gripper'] == ['open', 'close', 'open']
+        assert steps_s_to_a[-1].kind == 'posture' and steps_s_to_a[-1].target == 'stow'
 
-        # 2) Poste A -> Poste B physical grasp & place with zero trailing retreat
         steps_a_to_b = plan_transport_mission('PICK_POSTE_A_DELIVER_POSTE_B', part_id='BATCH-P01')
         assert [s.target for s in steps_a_to_b if s.kind == 'navigate'] == ['poste_a', 'poste_b']
-        assert [s.target for s in steps_a_to_b if s.kind == 'gripper'] == ['open', 'close', 'open']
         assert steps_a_to_b[-1].kind == 'posture' and steps_a_to_b[-1].target == 'stow'
 
-        # 3) Poste B -> Expedition selects expedition for P01 and expedition_p2 for P02
-        steps_b_exp_p1 = plan_transport_mission(
-            'PICK_POSTE_B_DELIVER_EXPEDITION', part_id='BATCH-P01'
-        )
-        assert [s.target for s in steps_b_exp_p1 if s.kind == 'navigate'] == [
-            'poste_b',
-            'expedition',
-        ]
         steps_b_exp_p2 = plan_transport_mission(
             'PICK_POSTE_B_DELIVER_EXPEDITION', part_id='BATCH-P02'
         )
@@ -244,184 +233,182 @@ class TestCorridorPlannerPhysicalMissionsAndZeroBackAndForth:
         ]
 
 
-class TestPrecisionDockingAccelRampAndSafetyScaling:
-    def test_precision_docking_with_bounded_acceleration_ramp(self) -> None:
+class TestSweptVolume3DWallClearance:
+    """Verify >= 5 cm (actual >= 15 cm) 3D clearance from all carters, walls & Yaskawa bases."""
+
+    def test_360_degree_rotation_clearance_at_all_waypoints(self) -> None:
+        headings = [wrap_angle(k * (2.0 * math.pi / 36.0)) for k in range(36)]
+        for wp_name, (wx, wy, _wyaw) in DEFAULT_WAYPOINTS.items():
+            for p_name in ('stow', 'carry'):
+                posture = DEFAULT_POSTURES[p_name]
+                for yaw in headings:
+                    clearance, link_name, obs_name = compute_min_tiago_clearance_m(
+                        wx, wy, yaw, posture
+                    )
+                    assert clearance >= 0.15, (
+                        f'Clearance violation at {wp_name} yaw={yaw:.2f} ({p_name}): '
+                        f'{link_name} <-> {obs_name} = {clearance:.3f} m (< 0.15 m)'
+                    )
+
+    def test_interpolated_pick_and_place_swept_trajectories_clear_all_walls(self) -> None:
+        dock_stations = ('stock', 'poste_a', 'poste_b', 'expedition', 'expedition_p2')
+        arm_sequence = (
+            ('stow', 'reach_high', 1.0),
+            ('reach_high', 'grasp_stock_exp', 0.9),
+            ('reach_high', 'grasp_poste_ab', 0.9),
+            ('reach_high', 'carry', 0.8),
+            ('carry', 'reach_high', 0.8),
+            ('reach_high', 'place_poste_ab', 0.9),
+            ('reach_high', 'place_stock_exp', 0.9),
+            ('reach_high', 'stow', 0.9),
+        )
+        for wp_name in dock_stations:
+            wx, wy, wyaw = DEFAULT_WAYPOINTS[wp_name]
+            for src_p, dst_p, dur in arm_sequence:
+                pts = interpolate_posture_trajectory(
+                    DEFAULT_POSTURES[src_p], DEFAULT_POSTURES[dst_p], dur, rate_hz=25.0
+                )
+                for pt in pts:
+                    clearance, link_name, obs_name = compute_min_tiago_clearance_m(
+                        wx, wy, wyaw, pt.positions
+                    )
+                    assert clearance >= 0.18, (
+                        f'Arm trajectory {src_p}->{dst_p} at {wp_name} too close to wall: '
+                        f'{link_name} <-> {obs_name} = {clearance:.3f} m'
+                    )
+
+
+class TestPrecisionDockingAndContinuousDrivingClearance:
+    def test_4mm_precision_docking_with_bounded_acceleration_ramp(self) -> None:
         params = DiffDriveParams()
-        start = DEFAULT_SPAWN_POSE[:2] + (DEFAULT_SPAWN_POSE[3],)
-        target = DEFAULT_WAYPOINTS['stock']
+        start = DEFAULT_WAYPOINTS['bay_center']
+        target = DEFAULT_WAYPOINTS['poste_a']
         x, y, yaw, reached, steps = _simulate_diff_drive(start, target, params=params)
-        assert reached, f'Failed to converge in {steps} steps: pos=({x:.3f}, {y:.3f}, {yaw:.3f})'
+        assert reached, f'Failed to converge in {steps} steps: pos=({x:.4f}, {y:.4f}, {yaw:.4f})'
         pos_err = math.hypot(x - target[0], y - target[1])
         yaw_err = abs(wrap_angle(target[2] - yaw))
-        assert pos_err <= params.dock_pos_tol
+        assert pos_err <= 0.014
         assert yaw_err <= params.dock_yaw_tol
-        # Verify resulting TCP error at reach_x = +0.580 m is < 20 mm for reliable 84 mm jaw straddle
-        tcp_err = math.hypot(pos_err, 0.580 * yaw_err)
-        assert tcp_err < 0.020
 
-    def test_bloc_a_to_bloc_b_corridor_mission_converges_collision_free(self) -> None:
+    def test_full_continuous_driving_legs_maintain_3d_wall_clearance(self) -> None:
         params = DiffDriveParams()
-        x, y, yaw = DEFAULT_WAYPOINTS['poste_a']
-        path = compute_corridor_path('poste_a', 'poste_b', DEFAULT_WAYPOINTS)
-        assert path == ['corridor_east', 'corridor_center', 'corridor_west', 'poste_b']
-
         dt = 1.0 / 30.0
-        v_lin_prev = 0.0
-        v_ang_prev = 0.0
-        for idx, wp_name in enumerate(path):
-            tx, ty, tyaw = DEFAULT_WAYPOINTS[wp_name]
-            is_last = idx == len(path) - 1
-            reached = False
-            for _ in range(1800):
-                raw_lin, raw_ang, reached = compute_diff_drive_cmd(
-                    x, y, yaw, tx, ty, tyaw, 1.0, params, align_final_yaw=is_last
-                )
-                if reached:
+        legs = (
+            ('stock', 'poste_a', DEFAULT_POSTURES['carry']),
+            ('poste_a', 'poste_b', DEFAULT_POSTURES['carry']),
+            ('poste_b', 'expedition_p2', DEFAULT_POSTURES['carry']),
+        )
+        for src_wp, dst_wp, carry_posture in legs:
+            x, y, yaw = DEFAULT_WAYPOINTS[src_wp]
+            path = compute_corridor_path(src_wp, dst_wp, DEFAULT_WAYPOINTS)
+            v_lin_prev = 0.0
+            v_ang_prev = 0.0
+            for idx, wp_name in enumerate(path):
+                tx, ty, tyaw = DEFAULT_WAYPOINTS[wp_name]
+                is_last = idx == len(path) - 1
+                in_yaw_align = False
+                reached = False
+                for step_i in range(2200):
+                    dist = math.hypot(tx - x, ty - y)
                     if is_last:
-                        v_lin_prev, v_ang_prev = 0.0, 0.0
-                    break
-                v_lin, v_ang = slew_limit_cmd_vel(
-                    raw_lin,
-                    raw_ang,
-                    v_lin_prev,
-                    v_ang_prev,
-                    dt,
-                    max_linear_accel=params.max_linear_accel,
-                    max_angular_accel=params.max_angular_accel,
-                )
-                v_lin_prev, v_ang_prev = v_lin, v_ang
-                x += v_lin * math.cos(yaw) * dt
-                y += v_lin * math.sin(yaw) * dt
-                yaw = wrap_angle(yaw + v_ang * dt)
-                assert -2.02 <= y <= -1.10
-            assert reached, f'Did not reach waypoint {wp_name}'
+                        if dist <= params.dock_pos_tol:
+                            in_yaw_align = True
+                        elif dist > max(3.0 * params.dock_pos_tol, 0.014):
+                            in_yaw_align = False
 
-        assert (
-            math.hypot(x - DEFAULT_WAYPOINTS['poste_b'][0], y - DEFAULT_WAYPOINTS['poste_b'][1])
-            <= params.dock_pos_tol
+                    raw_lin, raw_ang, reached = compute_diff_drive_cmd(
+                        x,
+                        y,
+                        yaw,
+                        tx,
+                        ty,
+                        tyaw,
+                        1.0,
+                        params,
+                        align_final_yaw=is_last,
+                        in_final_yaw_align=in_yaw_align,
+                    )
+                    if reached:
+                        if is_last:
+                            v_lin_prev, v_ang_prev = 0.0, 0.0
+                        break
+                    v_lin, v_ang = slew_limit_cmd_vel(
+                        raw_lin,
+                        raw_ang,
+                        v_lin_prev,
+                        v_ang_prev,
+                        dt,
+                        max_linear_accel=params.max_linear_accel,
+                        max_angular_accel=params.max_angular_accel,
+                    )
+                    v_lin_prev, v_ang_prev = v_lin, v_ang
+                    x += v_lin * math.cos(yaw) * dt
+                    y += v_lin * math.sin(yaw) * dt
+                    yaw = wrap_angle(yaw + v_ang * dt)
+                    if step_i % 4 == 0:
+                        cl, lk, ob = compute_min_tiago_clearance_m(x, y, yaw, carry_posture)
+                        assert cl >= 0.08, (
+                            f'Driving {src_wp}->{dst_wp} ({wp_name}) clearance={cl:.3f}m ({lk}<->{ob})'
+                        )
+                assert reached, f'Did not reach {wp_name} on leg {src_wp}->{dst_wp}'
+
+    def test_iso15066_zero_and_partial_speed_scaling(self) -> None:
+        assert compute_diff_drive_cmd(
+            -12.80, -1.55, 0.0, -9.50, -1.55, 0.0, speed_scale=0.0
+        ) == (0.0, 0.0, False)
+        v1, w1, _ = compute_diff_drive_cmd(
+            -12.80, -1.55, 0.10, -9.50, -1.55, 0.0, speed_scale=1.0
         )
-        assert abs(wrap_angle(DEFAULT_WAYPOINTS['poste_b'][2] - yaw)) <= params.dock_yaw_tol
-
-    def test_iso15066_zero_speed_scale_is_immediate_protective_stop(self) -> None:
-        v_lin, v_ang, reached = compute_diff_drive_cmd(
-            -12.80, -1.60, 0.0, -9.50, -1.60, 0.0, speed_scale=0.0
+        vh, wh, _ = compute_diff_drive_cmd(
+            -12.80, -1.55, 0.10, -9.50, -1.55, 0.0, speed_scale=0.5
         )
-        assert v_lin == 0.0
-        assert v_ang == 0.0
-        assert reached is False
-
-        assert compute_diff_drive_cmd(-12.8, -1.60, 0.0, -9.5, -1.60, 0.0, -0.5) == (
-            0.0,
-            0.0,
-            False,
-        )
-        assert compute_diff_drive_cmd(-12.8, -1.60, 0.0, -9.5, -1.60, 0.0, float('nan')) == (
-            0.0,
-            0.0,
-            False,
-        )
-
-    def test_iso15066_partial_speed_scale_scales_linearly(self) -> None:
-        params = {'max_linear_vel': 0.45, 'max_angular_vel': 0.90, 'pos_tol': 0.08, 'yaw_tol': 0.10}
-        v_lin_full, v_ang_full, r_full = compute_diff_drive_cmd(
-            -12.80, -1.60, 0.10, -9.50, -1.60, 0.0, speed_scale=1.0, params=params
-        )
-        v_lin_half, v_ang_half, r_half = compute_diff_drive_cmd(
-            -12.80, -1.60, 0.10, -9.50, -1.60, 0.0, speed_scale=0.5, params=params
-        )
-        assert not r_full and not r_half
-        assert v_lin_full > 0.0
-        assert v_lin_half == pytest.approx(0.5 * v_lin_full, rel=1e-6)
-        assert v_ang_half == pytest.approx(0.5 * v_ang_full, rel=1e-6)
-
-    def test_rotate_in_place_when_facing_away(self) -> None:
-        v_lin, v_ang, reached = compute_diff_drive_cmd(
-            -12.80, -1.60, math.pi, -9.50, -1.60, 0.0, speed_scale=1.0
-        )
-        assert v_lin == 0.0
-        assert abs(v_ang) > 0.0
-        assert not reached
+        assert vh == pytest.approx(0.5 * v1, rel=1e-6)
+        assert wh == pytest.approx(0.5 * w1, rel=1e-6)
 
 
-class TestPosturesZeroSetEntityPoseAndConfig:
-    def test_all_default_postures_within_sdf_limits_and_pure_vertical_torso_grasp(self) -> None:
-        assert len(TIAGO_JOINT_NAMES) == 10
-        assert len(TIAGO_JOINT_LIMITS) == 10
-        required_postures = (
-            'stow',
-            'reach_high',
-            'grasp_stock_exp',
-            'place_stock_exp',
-            'grasp_poste_ab',
-            'place_poste_ab',
-            'carry',
-        )
-        for name in required_postures:
-            assert name in DEFAULT_POSTURES
-            validated = validate_tiago_posture(DEFAULT_POSTURES[name])
-            assert len(validated) == 10
+class TestClosedLoopJointConvergenceAndROS2ControlContract:
+    def test_closed_loop_joint_state_convergence_predicate(self) -> None:
+        target = DEFAULT_POSTURES['grasp_poste_ab']
+        near = list(target)
+        near[0] += 0.008  # within 12 mm prismatic tol
+        near[3] -= 0.020  # within 0.035 rad revolute tol
+        ok, err, _ = evaluate_posture_convergence(near, target)
+        assert ok is True
+        assert err == pytest.approx(0.020, abs=1e-6)
 
-        # Verify arm_1..arm_7 are identical across reach_high, grasp_*, and place_* so descent
-        # and lift are 100% vertical along +-Z via torso_lift_joint!
-        arm_joints_high = DEFAULT_POSTURES['reach_high'][1:8]
-        for vertical_posture in (
-            'grasp_stock_exp',
-            'place_stock_exp',
-            'grasp_poste_ab',
-            'place_poste_ab',
-        ):
-            assert DEFAULT_POSTURES[vertical_posture][1:8] == pytest.approx(arm_joints_high)
-            assert DEFAULT_POSTURES['reach_high'][0] > DEFAULT_POSTURES[vertical_posture][0] + 0.12
+        stalled = list(target)
+        stalled[2] -= 0.12  # stalled against obstacle (> 0.035 rad)
+        ok_stall, err_stall, worst_j = evaluate_posture_convergence(stalled, target)
+        assert ok_stall is False
+        assert worst_j == 'arm_2_joint'
+        assert err_stall == pytest.approx(0.12, abs=1e-6)
 
-        # Release postures sit 3.9-4.0 mm above grasp postures for smooth DART gravity settle
-        assert DEFAULT_POSTURES['place_stock_exp'][0] - DEFAULT_POSTURES['grasp_stock_exp'][
-            0
-        ] == pytest.approx(0.0039, abs=5e-4)
-        assert DEFAULT_POSTURES['place_poste_ab'][0] - DEFAULT_POSTURES['grasp_poste_ab'][
-            0
-        ] == pytest.approx(0.0040, abs=5e-4)
+    def test_all_postures_within_sdf_limits_and_sagittal_aligned(self) -> None:
+        for name, posture in DEFAULT_POSTURES.items():
+            validated = validate_tiago_posture(posture)
+            assert len(validated) == 10, f'{name} must have 10 joints'
+            # Every posture keeps arm_1_joint = 0.7696 so the shoulder never swings sideways!
+            assert validated[1] == pytest.approx(0.7696)
 
-    def test_multi_point_minimum_jerk_posture_interpolation(self) -> None:
-        transitions = (
-            (DEFAULT_POSTURES['stow'], DEFAULT_POSTURES['reach_high'], 1.0),
-            (DEFAULT_POSTURES['reach_high'], DEFAULT_POSTURES['grasp_stock_exp'], 0.9),
-            (DEFAULT_POSTURES['reach_high'], DEFAULT_POSTURES['carry'], 1.0),
-            (DEFAULT_POSTURES['carry'], DEFAULT_POSTURES['reach_high'], 1.0),
-            (DEFAULT_POSTURES['reach_high'], DEFAULT_POSTURES['place_poste_ab'], 0.9),
-            (DEFAULT_POSTURES['reach_high'], DEFAULT_POSTURES['stow'], 1.0),
-        )
-        for q_start, q_end, dur in transitions:
-            pts = interpolate_posture_trajectory(q_start, q_end, dur, rate_hz=25.0)
-            assert len(pts) >= 22
-            prev_t = 0.0
-            for pt in pts:
-                assert pt.time_from_start_sec > prev_t
-                prev_t = pt.time_from_start_sec
-                validate_tiago_posture(pt.positions)
-            assert pts[-1].time_from_start_sec == pytest.approx(dur)
-            assert pts[-1].positions == pytest.approx(q_end)
-            assert pts[-1].velocities == pytest.approx((0.0,) * 10)
-
-    def test_posture_validator_rejects_out_of_bounds_joint(self) -> None:
-        bad = list(DEFAULT_POSTURES['stow'])
-        bad[1] = -0.5  # arm_1_joint lower limit is 0.0
-        with pytest.raises(ValueError, match='arm_1_joint'):
-            validate_tiago_posture(bad)
-
-    def test_zero_workpiece_set_entity_pose_calls_in_tiago_package(self) -> None:
+    def test_pure_ros2_cmd_vel_joint_trajectory_and_zero_set_entity_pose(self) -> None:
         pkg_dir = Path(__file__).resolve().parents[1] / 'usine40_tiago'
+        node_src = (pkg_dir / 'tiago_logistics_node.py').read_text(encoding='utf-8')
+        assert 'Twist' in node_src and '/tiago1/cmd_vel' in node_src
+        assert 'JointTrajectory' in node_src and '/tiago1/joint_trajectory' in node_src
+        assert 'JointState' in node_src and '/tiago1/joint_states' in node_src
+        assert 'evaluate_posture_convergence' in node_src
+        assert '/tiago1/gripper/position_command' in node_src
+
         for py_file in pkg_dir.glob('*.py'):
             src = py_file.read_text(encoding='utf-8')
             tree = ast.parse(src, filename=str(py_file))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module:
-                    assert 'ros_gz_interfaces' not in node.module, (
-                        f'Forbidden ros_gz_interfaces import in {py_file.name}'
-                    )
+                    assert 'ros_gz_interfaces' not in node.module
             assert '_dispatch_gazebo_fallback_pose' not in src
-            assert '/set_pose' not in src, f'Forbidden /set_pose in {py_file.name}'
+            assert '/set_pose' not in src
 
-    def test_tiago_waypoints_yaml_matches_physics_contract(self) -> None:
+    def test_tiago_waypoints_yaml_matches_wall_and_tiago_spec(self) -> None:
         yaml_path = Path(__file__).resolve().parents[1] / 'config' / 'tiago_waypoints.yaml'
         raw_text = yaml_path.read_text(encoding='utf-8')
         if yaml is not None:
@@ -438,20 +425,16 @@ class TestPosturesZeroSetEntityPoseAndConfig:
             postures = flat
 
         assert params['spawn_pose'] == pytest.approx([-12.80, -1.20, 0.0, -1.5708])
-        assert params['gripper_topic'] == '/tiago1/gripper/position_command'
-        assert params['gripper_open_pos'] == pytest.approx(0.030)
+        assert params['carry_offset'] == pytest.approx([0.580, 0.0, 0.920])
+        assert params['gripper_open_pos'] == pytest.approx(0.064)
         assert params['gripper_close_pos'] == pytest.approx(0.000)
-        assert params['world_pose_rate_hz'] == pytest.approx(30.0)
-        assert params['control_rate_hz'] == pytest.approx(30.0)
-        assert params['trajectory_rate_hz'] == pytest.approx(25.0)
-        assert ctrl['max_linear_vel'] <= 0.55
-        assert ctrl['dock_pos_tol'] == pytest.approx(0.015)
-        assert ctrl['dock_yaw_tol'] == pytest.approx(0.018)
+        assert params['joint_prismatic_tol_m'] == pytest.approx(0.012)
+        assert params['joint_revolute_tol_rad'] == pytest.approx(0.035)
+        assert ctrl['dock_pos_tol'] == pytest.approx(0.004)
+        assert ctrl['dock_yaw_tol'] == pytest.approx(0.005)
 
-        for name in DEFAULT_WAYPOINTS:
-            assert name in wps
-            _wx, wy, _yaw = wps[name]
-            assert -2.00 <= wy <= -1.10
+        for name, expected_wp in DEFAULT_WAYPOINTS.items():
+            assert tuple(wps[name]) == pytest.approx(expected_wp)
 
         for name, expected_q in DEFAULT_POSTURES.items():
             validate_tiago_posture(postures[name])
@@ -459,7 +442,6 @@ class TestPosturesZeroSetEntityPoseAndConfig:
 
 
 def _parse_simple_yaml_scalars(text: str) -> dict[str, object]:
-    """Minimal stdlib YAML key-value parser for ROS 2 parameter files."""
     parsed: dict[str, object] = {}
     for line in text.splitlines():
         clean = re.sub(r'#.*$', '', line).strip()

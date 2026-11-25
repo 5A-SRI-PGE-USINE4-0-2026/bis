@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Lot 5 — ROS 2 Jazzy TIAGo Autonomous Physical Mobile Logistics Node.
 
-Provides the ``/usine40/tiago/transport`` action server orchestrating
-collision-free north-corridor navigation (with bounded base acceleration and zero
-redundant corridor_center or home back-and-forths), 30 Hz world-pose publishing,
-ISO/TS 15066 speed & separation monitoring, smooth multi-point interpolated 10-DOF
-arm/torso/head trajectories, and true Gazebo Harmonic DART parallel-jaw grasping
-via ``/tiago1/gripper/position_command`` across Stock -> Bloc A (Poste A) ->
-Bloc B (Poste B) -> Expedition (zero workpiece SetEntityPose puppeteering).
+Provides the ``/usine40/tiago/transport`` action server orchestrating:
+  - 100% ROS 2 ``Twist`` velocity control on ``/tiago1/cmd_vel`` (``DiffDrive``) with
+    4 mm / 0.005 rad central-bay docking precision and bounded base acceleration.
+  - 100% ROS 2 ``JointTrajectory`` control on ``/tiago1/joint_trajectory`` with
+    closed-loop convergence verification on ``/tiago1/joint_states``.
+  - True Gazebo Harmonic DART parallel-jaw grasping on ``/tiago1/gripper/position_command``
+    with zero workpiece or robot ``SetEntityPose`` calls.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import json
 import math
 import threading
 import time
-from typing import Any
+from typing import Any, Sequence
 
 from geometry_msgs.msg import Pose2D, PoseStamped, Twist
 from nav_msgs.msg import Odometry
@@ -46,6 +46,7 @@ from usine40_tiago.nav_controller import (
     clamp_tiago_posture,
     compute_corridor_path,
     compute_diff_drive_cmd,
+    evaluate_posture_convergence,
     interpolate_posture_trajectory,
     odom_to_world,
     plan_transport_mission,
@@ -213,8 +214,8 @@ class TiagoLogisticsNode(Node):
 
         self.get_logger().info(
             f'TiagoLogisticsNode ready (spawn=({self._spawn_x:.2f}, {self._spawn_y:.2f}, '
-            f'yaw={self._spawn_yaw:.3f}), gripper={self._gripper_topic}, '
-            f'waypoints={len(self._waypoints)})'
+            f'yaw={self._spawn_yaw:.3f}), cmd_vel={self._cmd_vel_topic}, '
+            f'joint_traj={self._joint_trajectory_topic}, gripper={self._gripper_topic})'
         )
 
     # ------------------------------------------------------------------
@@ -235,6 +236,10 @@ class TiagoLogisticsNode(Node):
         self.declare_parameter('gripper_close_pos', GRIPPER_CLOSE_POS)
         self.declare_parameter('gripper_close_wait_sec', 0.45)
         self.declare_parameter('gripper_open_wait_sec', 0.40)
+
+        self.declare_parameter('joint_prismatic_tol_m', 0.012)
+        self.declare_parameter('joint_revolute_tol_rad', 0.035)
+        self.declare_parameter('joint_converge_timeout_sec', 2.5)
 
         self.declare_parameter('world_pose_rate_hz', 30.0)
         self.declare_parameter('control_rate_hz', 30.0)
@@ -302,6 +307,16 @@ class TiagoLogisticsNode(Node):
         )
         self._gripper_open_wait_sec = float(
             self.get_parameter('gripper_open_wait_sec').value
+        )
+
+        self._joint_prismatic_tol_m = float(
+            self.get_parameter('joint_prismatic_tol_m').value
+        )
+        self._joint_revolute_tol_rad = float(
+            self.get_parameter('joint_revolute_tol_rad').value
+        )
+        self._joint_converge_timeout_sec = float(
+            self.get_parameter('joint_converge_timeout_sec').value
         )
 
         self._world_pose_rate_hz = float(self.get_parameter('world_pose_rate_hz').value)
@@ -394,11 +409,19 @@ class TiagoLogisticsNode(Node):
             for jname, jpos in zip(msg.name, msg.position):
                 self._latest_joint_positions[jname] = float(jpos)
 
-    def _resolve_current_posture(self) -> tuple[float, ...]:
+    def _read_live_tiago_joints(self) -> tuple[float, ...] | None:
         with self._state_lock:
             if all(jname in self._latest_joint_positions for jname in TIAGO_JOINT_NAMES):
-                raw = [self._latest_joint_positions[jname] for jname in TIAGO_JOINT_NAMES]
-                return clamp_tiago_posture(raw)
+                return tuple(
+                    self._latest_joint_positions[jname] for jname in TIAGO_JOINT_NAMES
+                )
+        return None
+
+    def _resolve_current_posture(self) -> tuple[float, ...]:
+        live = self._read_live_tiago_joints()
+        if live is not None:
+            return clamp_tiago_posture(live)
+        with self._state_lock:
             return self._last_commanded_posture
 
     def _on_safety_status(self, msg: SafetyStatus) -> None:
@@ -505,6 +528,30 @@ class TiagoLogisticsNode(Node):
         msg = Float64()
         msg.data = float(pos)
         self._gripper_pub.publish(msg)
+
+    def _build_joint_trajectory_msg(
+        self,
+        q_start: Sequence[float],
+        target: Sequence[float],
+        dur: float,
+    ) -> JointTrajectory:
+        samples = interpolate_posture_trajectory(
+            q_start,
+            target,
+            dur,
+            rate_hz=self._trajectory_rate_hz,
+        )
+        traj = JointTrajectory()
+        traj.joint_names = list(TIAGO_JOINT_NAMES)
+        for sample in samples:
+            pt = JointTrajectoryPoint()
+            pt.positions = list(sample.positions)
+            pt.velocities = list(sample.velocities)
+            sec, nanosec = _sec_to_ros_duration_fields(sample.time_from_start_sec)
+            pt.time_from_start.sec = sec
+            pt.time_from_start.nanosec = nanosec
+            traj.points.append(pt)
+        return traj
 
     def _call_service_sync(
         self,
@@ -653,7 +700,7 @@ class TiagoLogisticsNode(Node):
         goal_handle: Any,
         duration_sec: float | None = None,
     ) -> tuple[bool, str]:
-        """Publish a smooth minimum-jerk multi-point 10-DOF posture trajectory."""
+        """Publish 10-DOF JointTrajectory and verify closed-loop /tiago1/joint_states convergence."""
         target = self._postures[posture_name]
         q_start = self._resolve_current_posture()
         nominal_dur = float(
@@ -662,29 +709,13 @@ class TiagoLogisticsNode(Node):
         nominal_dur = max(0.2, nominal_dur)
 
         max_delta = max(abs(b - a) for a, b in zip(q_start, target, strict=True))
-        dur = min(nominal_dur, 0.20) if max_delta <= 0.01 else nominal_dur
+        dur = min(nominal_dur, 0.20) if max_delta <= 0.008 else nominal_dur
 
         ok_clear, msg_clear = self._wait_for_human_safety_clear(goal_handle, progress)
         if not ok_clear:
             return (False, msg_clear)
 
-        samples = interpolate_posture_trajectory(
-            q_start,
-            target,
-            dur,
-            rate_hz=self._trajectory_rate_hz,
-        )
-        traj = JointTrajectory()
-        traj.joint_names = list(TIAGO_JOINT_NAMES)
-        for sample in samples:
-            pt = JointTrajectoryPoint()
-            pt.positions = list(sample.positions)
-            pt.velocities = list(sample.velocities)
-            sec, nanosec = _sec_to_ros_duration_fields(sample.time_from_start_sec)
-            pt.time_from_start.sec = sec
-            pt.time_from_start.nanosec = nanosec
-            traj.points.append(pt)
-
+        traj = self._build_joint_trajectory_msg(q_start, target, dur)
         self._publish_zero_cmd_vel()
         self._publish_feedback(goal_handle, phase, progress)
         self._set_station_status(
@@ -696,11 +727,9 @@ class TiagoLogisticsNode(Node):
         with self._state_lock:
             self._last_commanded_posture = target
 
-        # Include a small controller settling margin at trajectory end for crisp DART alignment
-        total_wait = dur + 0.08
         active_elapsed = 0.0
         step_dt = 0.04
-        while active_elapsed < total_wait:
+        while active_elapsed < dur:
             if self._is_estop_active():
                 self._publish_zero_cmd_vel()
                 return (False, 'Aborted due to global E-Stop during arm motion.')
@@ -722,7 +751,52 @@ class TiagoLogisticsNode(Node):
                 active_elapsed += step_dt
             time.sleep(step_dt)
 
-        return (True, 'OK')
+        # Closed-loop /tiago1/joint_states convergence verification when joint_states is active
+        live_joints = self._read_live_tiago_joints()
+        if live_joints is None:
+            return (True, 'OK')
+
+        settle_elapsed = 0.0
+        retrimmed = False
+        worst_err = 0.0
+        worst_joint = TIAGO_JOINT_NAMES[0]
+        while settle_elapsed <= max(0.20, self._joint_converge_timeout_sec):
+            if self._is_estop_active():
+                self._publish_zero_cmd_vel()
+                return (False, 'Aborted due to global E-Stop during arm joint settling.')
+            if goal_handle.is_cancel_requested:
+                self._publish_zero_cmd_vel()
+                return (False, 'CANCELED')
+
+            live_joints = self._read_live_tiago_joints()
+            if live_joints is None:
+                return (True, 'OK')
+
+            converged, worst_err, worst_joint = evaluate_posture_convergence(
+                live_joints,
+                target,
+                prismatic_tol_m=self._joint_prismatic_tol_m,
+                revolute_tol_rad=self._joint_revolute_tol_rad,
+            )
+            if converged:
+                return (True, 'OK')
+
+            if not retrimmed and settle_elapsed >= 0.45 * self._joint_converge_timeout_sec:
+                trim_traj = self._build_joint_trajectory_msg(
+                    clamp_tiago_posture(live_joints), target, 0.45
+                )
+                self._joint_traj_pub.publish(trim_traj)
+                retrimmed = True
+
+            settle_elapsed += step_dt
+            time.sleep(step_dt)
+
+        err_msg = (
+            f'TIAGo arm posture {posture_name} failed closed-loop /tiago1/joint_states '
+            f'convergence ({worst_joint} err={worst_err:.4f}).'
+        )
+        self.get_logger().error(err_msg)
+        return (False, err_msg)
 
     def _wait_for_human_safety_clear(
         self,
@@ -759,7 +833,7 @@ class TiagoLogisticsNode(Node):
         progress_end: float,
         goal_handle: Any,
     ) -> tuple[bool, str]:
-        """Navigate safely along the north corridor graph to ``goal_wp`` at 30 Hz."""
+        """Navigate safely via /tiago1/cmd_vel Twist commands to ``goal_wp`` at 30 Hz."""
         resolved_goal = resolve_waypoint_name(goal_wp, self._waypoints)
         wx, wy, _ = self._get_world_pose()
         path = compute_corridor_path((wx, wy), resolved_goal, self._waypoints)
@@ -776,6 +850,7 @@ class TiagoLogisticsNode(Node):
             initial_dist = max(0.10, math.hypot(tx - start_x, ty - start_y))
             active_nav_time = 0.0
             was_paused = False
+            in_final_yaw_align = False
 
             self._set_station_status(
                 'BUSY',
@@ -802,6 +877,12 @@ class TiagoLogisticsNode(Node):
                     prev_v_ang = self._cmd_v_ang_prev
 
                 cur_dist = math.hypot(tx - cur_x, ty - cur_y)
+                if is_final_wp:
+                    if cur_dist <= self._ctrl_params.dock_pos_tol:
+                        in_final_yaw_align = True
+                    elif cur_dist > max(3.0 * self._ctrl_params.dock_pos_tol, 0.014):
+                        in_final_yaw_align = False
+
                 frac = max(0.0, min(1.0, 1.0 - (cur_dist / initial_dist)))
                 cur_progress = seg_start + (seg_end - seg_start) * frac
 
@@ -837,6 +918,7 @@ class TiagoLogisticsNode(Node):
                         speed_scale,
                         self._ctrl_params,
                         align_final_yaw=is_final_wp,
+                        in_final_yaw_align=in_final_yaw_align,
                     )
 
                     if reached:
@@ -876,7 +958,7 @@ class TiagoLogisticsNode(Node):
                         return (
                             False,
                             f'Navigation timeout ({self._nav_timeout_sec:.1f}s) reaching '
-                            f'waypoint {wp_name} (remaining dist={cur_dist:.2f}m).',
+                            f'waypoint {wp_name} (remaining dist={cur_dist:.3f}m).',
                         )
 
                 elapsed_tick = time.monotonic() - tick_start

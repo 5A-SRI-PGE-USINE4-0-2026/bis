@@ -6,9 +6,11 @@ cell:
   target_batch_cycles: 20
 
 topology:
-  inter_bloc_link: "tiago" # Liaison exclusive Bloc A <-> Bloc B assurée par TIAGo (aucun convoyeur inter-blocs)
+  inter_bloc_link: "tiago" # Liaison exclusive Bloc A <-> Bloc B assurée par PAL TIAGo (aucun convoyeur inter-blocs)
   inter_bloc_conveyor: false
+  tiago_model: "PAL Robotics TIAGo (7-DOF + Parallel Gripper)"
   tiago_transfer_mission: "PICK_POSTE_A_DELIVER_POSTE_B"
+  central_bay_waypoint: "bay_center"
   poste_a_handoff_anchor: "poste_a_out"
   poste_b_handoff_anchor: "poste_b_in"
 
@@ -48,9 +50,20 @@ usine40_topics:
   workpieces_states: "/usine40/workpieces/states"
   active_workpiece: "/usine40/workpieces/active_state"
   tiago_world_pose: "/usine40/tiago/world_pose"
+  tiago_cmd_vel: "/tiago1/cmd_vel"
+  tiago_odom: "/tiago1/odom"
+  tiago_joint_states: "/tiago1/joint_states"
+  tiago_joint_trajectory: "/tiago1/joint_trajectory"
+  tiago_gripper_cmd: "/tiago1/gripper/position_command"
   yaskawa_a_joints: "/yaskawa_hc10dt_1/joint_states"
+  yaskawa_a_traj: "/yaskawa_hc10dt_1/joint_trajectory"
+  yaskawa_a_gripper_cmd: "/yaskawa_hc10dt_1/gripper/position_command"
   yaskawa_b_joints: "/yaskawa_hc10_1/joint_states"
+  yaskawa_b_traj: "/yaskawa_hc10_1/joint_trajectory"
+  yaskawa_b_gripper_cmd: "/yaskawa_hc10_1/gripper/position_command"
   staubli_joints: "/staubli1/joint_states"
+  staubli_traj: "/staubli1/joint_trajectory"
+  staubli_gripper_cmd: "/staubli1/gripper/position_command"
   shuttle_left_state: "/room_315/rails/left/shuttles/state"
   shuttle_right_state: "/room_315/rails/right/shuttles/state"
   inspection_a: "/usine40/perception/poste_a/result"
@@ -136,8 +149,8 @@ scenarios:
 
   j2:
     code: "J2"
-    title: "J2 — transfert Bloc A → Bloc B exclusivement par TIAGo"
-    description: "Assemblage Bloc A (poste_a_out), transit inter-blocs exclusif par TIAGo dans le couloir nord (PICK_POSTE_A_DELIVER_POSTE_B), conditionnement & contrôle qualité ZED 2 en Bloc B."
+    title: "J2 — transfert Bloc A → Bloc B exclusivement par PAL TIAGo (baie centrale)"
+    description: "Assemblage Bloc A (poste_a_out côté baie centrale), transit sans collision carter par PAL TIAGo via bay_center (PICK_POSTE_A_DELIVER_POSTE_B), conditionnement & contrôle qualité ZED 2 en Bloc B."
     steps:
       - action: "check_preconditions_j2"
         label: "Préconditions Bloc A, couloir TIAGo et Bloc B"

@@ -115,11 +115,25 @@ function buildRosTopics(
       active: true,
     },
     {
-      topic: '/tiago/amcl_pose',
-      messageType: 'geometry_msgs/msg/PoseWithCovarianceStamped',
-      nodeOwner: 'tiago_nav2 (ros2_control)',
-      hz: isJ2 ? 20.0 : 0.0,
+      topic: '/tiago1/cmd_vel',
+      messageType: 'geometry_msgs/msg/Twist',
+      nodeOwner: 'tiago_logistics_node -> DiffDrive PAL TIAGo',
+      hz: isJ2 ? 25.0 : 0.0,
       active: isJ2,
+    },
+    {
+      topic: '/tiago1/joint_trajectory',
+      messageType: 'trajectory_msgs/msg/JointTrajectory',
+      nodeOwner: 'tiago_logistics_node (Torso + 7-DOF Arm)',
+      hz: isJ2 ? 10.0 : 0.0,
+      active: isJ2,
+    },
+    {
+      topic: '/tiago1/joint_states',
+      messageType: 'sensor_msgs/msg/JointState',
+      nodeOwner: 'gz_sim JointStatePublisher (PAL TIAGo)',
+      hz: isJ2 ? 20.0 : 5.0,
+      active: true,
     },
     {
       topic: '/mfja/vla/candidate_plan',
@@ -925,20 +939,23 @@ export function buildDemoSnapshot(
       },
       tiago: {
         id: 'tiago',
-        name: 'TIAGo (Lien A↔B)',
+        name: 'PAL TIAGo (Lien A↔B)',
+        model: 'PAL Robotics TIAGo (7-DOF + Parallel Gripper)',
         status: activeStepIdx === 2 ? 'active' : 'ready',
         actionLabel:
           activeStepIdx === 2
-            ? 'Transport exclusif Bloc A → Bloc B (PICK_POSTE_A_DELIVER_POSTE_B)'
+            ? 'Transport exclusif Bloc A → Bloc B via baie centrale (PICK_POSTE_A_DELIVER_POSTE_B)'
             : activeStepIdx > 2
-              ? 'Transfert A→B effectué — retour couloir central'
-              : 'Accosté en poste_a_out pour prise TIAGo',
+              ? 'Transfert A→B effectué — accosté en poste_b_in'
+              : 'Accosté en poste_a_out (baie centrale) pour prise TIAGo',
         corridorProgress: tiagoProgress,
         carryingPart: partLocation === 'tiago',
         batteryPct: 84,
-        navStack: 'Nav2 + AMCL (environnement partagé)',
-        hardwareInterface: 'gz_ros2_control (TIAGo officiel)',
-        rosTopic: '/tiago/amcl_pose',
+        cmdVel: { linearX: activeStepIdx === 2 ? 0.55 : 0.0, angularZ: 0.0 },
+        torsoLiftM: partLocation === 'tiago' ? 0.30 : 0.07,
+        navStack: 'DiffDrive /tiago1/cmd_vel + Baie Centrale ISO 15066',
+        hardwareInterface: 'gz_sim DiffDrive + JointTrajectoryController (PAL TIAGo)',
+        rosTopic: '/tiago1/cmd_vel · /tiago1/joint_trajectory · /tiago1/joint_states',
       },
       kukaA: {
         id: 'kuka_a',

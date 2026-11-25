@@ -36,15 +36,15 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
         metrics: [
           {
             label: 'Pince',
-            value: arm.gripperState === 'holding' ? 'Fermée (cube)' : 'Ouverte',
+            value: arm.gripperState === 'holding' ? 'Fermée (pièce)' : 'Ouverte',
           },
           {
             label: 'Action',
             value: arm.actionLabel,
           },
           {
-            label: 'Topic',
-            value: arm.rosTopic,
+            label: 'Topics ROS 2',
+            value: arm.commandTopic ? `${arm.commandTopic} · ${arm.rosTopic}` : arm.rosTopic,
             mono: true,
           },
         ],
@@ -63,7 +63,7 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
         title: `${rail.name} (${rail.shuttleId})`,
         status: rail.status,
         metrics: [
-          { label: 'Station', value: `${station} · ${rail.speedMmS} mm/s`.replace(' · ', ', ') },
+          { label: 'Station', value: `${station}, ${rail.speedMmS} mm/s` },
           { label: 'Pièce', value: rail.partPresent ? 'Présente' : 'Libre' },
           {
             label: 'Chien de garde',
@@ -76,13 +76,26 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
 
     if (selectedId === 'tiago') {
       const t = snapshot.tiago;
+      const cmdVel = t.cmdVel ?? snapshot.liveSim?.tiagoCmdVel;
+      const torsoM = t.torsoLiftM ?? snapshot.liveSim?.tiagoTorsoLiftM ?? 0.34;
+      const velText = cmdVel
+        ? `/tiago1/cmd_vel (${cmdVel.linearX.toFixed(2)} m/s, ${cmdVel.angularZ.toFixed(2)} rad/s)`
+        : '/tiago1/cmd_vel (Twist)';
       return {
         title: t.name,
         status: t.status,
         metrics: [
+          {
+            label: 'Modèle',
+            value: t.model ?? 'PAL Robotics TIAGo (7-DOF + Parallel Gripper)',
+          },
           { label: 'État', value: t.actionLabel },
-          { label: 'Batterie', value: `${t.batteryPct} %`, mono: true },
-          { label: 'Topic', value: t.rosTopic, mono: true },
+          { label: 'Base ROS 2', value: velText, mono: true },
+          {
+            label: 'Bras 7-DOF',
+            value: `/tiago1/joint_trajectory · /tiago1/joint_states (z=${torsoM.toFixed(2)}m)`,
+            mono: true,
+          },
         ],
       };
     }
@@ -104,7 +117,10 @@ export const EquipmentInspector: React.FC<EquipmentInspectorProps> = ({
     return {
       title: standby.name,
       status: standby.status,
-      metrics: [{ label: 'Périmètre', value: standby.note }],
+      metrics: [
+        { label: 'Périmètre', value: standby.note },
+        { label: 'Topics ROS 2', value: standby.rosTopic, mono: true },
+      ],
     };
   })();
 

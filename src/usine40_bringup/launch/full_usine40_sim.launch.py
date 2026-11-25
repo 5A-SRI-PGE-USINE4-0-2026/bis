@@ -359,6 +359,40 @@ if __name__ == '__main__':
             )
             # Use 200 Hz DART physics step (~1.00x RTF) for crisp rigid-body finger contact and 4 Hz 640x480 ZED 2 QC
             src_xml = src_xml.replace('<update_rate>10</update_rate>', '<update_rate>4</update_rate>')
+            # Center ZED 2 Poste A over both poste_a_fixture (-10.85,-2.95) and central-bay handoff (-11.08,-2.98)
+            src_xml = src_xml.replace(
+                '<pose>-10.65 -2.95 1.75 0 1.5708 0</pose>',
+                '<pose>-10.86 -2.96 1.75 0 1.5708 0</pose>',
+                1,
+            )
+            if 'usine40_overview_cam' not in src_xml:
+                overview_cam_xml = """
+    <model name="usine40_overview_cam">
+      <static>true</static>
+      <pose>-12.80 0.15 5.30 0.0 0.82 -1.5708</pose>
+      <link name="cam_link">
+        <sensor name="overview_camera" type="camera">
+          <always_on>true</always_on>
+          <update_rate>5</update_rate>
+          <visualize>false</visualize>
+          <topic>/usine40/overview_cam/image</topic>
+          <camera>
+            <horizontal_fov>1.620</horizontal_fov>
+            <image>
+              <width>768</width>
+              <height>468</height>
+              <format>R8G8B8</format>
+            </image>
+            <clip>
+              <near>0.2</near>
+              <far>30.0</far>
+            </clip>
+          </camera>
+        </sensor>
+      </link>
+    </model>
+"""
+                src_xml = src_xml.replace('</world>', overview_cam_xml + '\n  </world>', 1)
         tmp_stem = os.path.join(tempfile.gettempdir(), f'{world_entity_name}_cpu_{os.getpid()}')
         with open(tmp_stem + '.world', 'w', encoding='utf-8') as fh:
             fh.write(src_xml)

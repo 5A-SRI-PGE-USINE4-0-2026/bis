@@ -177,22 +177,69 @@ def _attach_industrial_jaw_collisions(model_elem: ET.Element, model_name: str) -
         right_link.append(_make_pad_collision_xml('jaw_pad_col', '0.018 0 0.0647 0 0 0', '0.012 0.054 0.010'))
 
 
+def _ensure_world_collide_bitmask(link_elem: ET.Element, bitmask: str = '0xffff') -> None:
+    """Ensure every <collision> on ``link_elem`` has explicit DART world collide_bitmask."""
+    for col in link_elem.findall('collision'):
+        surf = col.find('surface')
+        if surf is None:
+            surf = ET.SubElement(col, 'surface')
+        contact = surf.find('contact')
+        if contact is None:
+            contact = ET.SubElement(surf, 'contact')
+        _set_or_add_child_text(contact, 'collide_bitmask', bitmask)
+
+
 def _attach_tiago_parallel_gripper(model_elem: ET.Element) -> tuple[str, str]:
-    """Attach a physical 2-finger parallel-jaw gripper to TIAGo's arm_tool_link (grasp x=+0.105m)."""
+    """Attach an authentic PAL Robotics pal-gripper parallel-jaw assembly (grasp x=+0.105m)."""
     tool_link = model_elem.find("link[@name='arm_tool_link']")
     if tool_link is not None:
+        # Authentic PAL wrist adapter collar + off-white/charcoal pal-gripper actuator housing
+        for vis_str in (
+            """
+            <visual name="pal_gripper_wrist_collar_visual">
+              <pose>0.009 0 0 0 1.57079632679 0</pose>
+              <geometry><cylinder><radius>0.031</radius><length>0.016</length></cylinder></geometry>
+              <material>
+                <ambient>0.16 0.18 0.22 1</ambient>
+                <diffuse>0.16 0.18 0.22 1</diffuse>
+                <specular>0.30 0.30 0.34 1</specular>
+              </material>
+            </visual>
+            """,
+            """
+            <visual name="pal_gripper_housing_body_visual">
+              <pose>0.036 0 0 0 0 0</pose>
+              <geometry><box><size>0.044 0.092 0.036</size></box></geometry>
+              <material>
+                <ambient>0.91 0.92 0.94 1</ambient>
+                <diffuse>0.91 0.92 0.94 1</diffuse>
+                <specular>0.35 0.36 0.38 1</specular>
+              </material>
+            </visual>
+            """,
+            """
+            <visual name="pal_gripper_guide_rail_visual">
+              <pose>0.060 0 0 0 0 0</pose>
+              <geometry><box><size>0.008 0.096 0.030</size></box></geometry>
+              <material>
+                <ambient>0.18 0.20 0.24 1</ambient>
+                <diffuse>0.18 0.20 0.24 1</diffuse>
+                <specular>0.28 0.28 0.32 1</specular>
+              </material>
+            </visual>
+            """,
+        ):
+            tool_link.append(ET.fromstring(vis_str))
         tool_link.append(
             ET.fromstring(
                 """
-                <visual name="usine40_tiago_gripper_palm_visual">
-                  <pose>0.032 0 0 0 0 0</pose>
-                  <geometry><box><size>0.056 0.088 0.028</size></box></geometry>
-                  <material>
-                    <ambient>0.18 0.20 0.24 1</ambient>
-                    <diffuse>0.18 0.20 0.24 1</diffuse>
-                    <specular>0.25 0.25 0.28 1</specular>
-                  </material>
-                </visual>
+                <collision name="pal_gripper_housing_collision">
+                  <pose>0.035 0 0 0 0 0</pose>
+                  <geometry><box><size>0.052 0.092 0.036</size></box></geometry>
+                  <surface>
+                    <contact><collide_bitmask>0xffff</collide_bitmask></contact>
+                  </surface>
+                </collision>
                 """
             )
         )
@@ -207,6 +254,7 @@ def _attach_tiago_parallel_gripper(model_elem: ET.Element) -> tuple[str, str]:
             <link name="{lname}">
               <pose relative_to="{jname}">0 0 0 0 0 0</pose>
               <gravity>false</gravity>
+              <self_collide>false</self_collide>
               <inertial>
                 <mass>0.08</mass>
                 <inertia>
@@ -214,12 +262,20 @@ def _attach_tiago_parallel_gripper(model_elem: ET.Element) -> tuple[str, str]:
                   <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
                 </inertia>
               </inertial>
-              <visual name="{lname}_visual">
-                <pose>0.028 0 0 0 0 0</pose>
-                <geometry><box><size>0.060 0.012 0.022</size></box></geometry>
+              <visual name="{lname}_carriage_visual">
+                <pose>0.014 0 0 0 0 0</pose>
+                <geometry><box><size>0.024 0.016 0.026</size></box></geometry>
                 <material>
-                  <ambient>0.22 0.25 0.30 1</ambient>
-                  <diffuse>0.22 0.25 0.30 1</diffuse>
+                  <ambient>0.20 0.22 0.26 1</ambient>
+                  <diffuse>0.20 0.22 0.26 1</diffuse>
+                </material>
+              </visual>
+              <visual name="{lname}_visual">
+                <pose>0.036 0 0 0 0 0</pose>
+                <geometry><box><size>0.044 0.011 0.022</size></box></geometry>
+                <material>
+                  <ambient>0.26 0.29 0.34 1</ambient>
+                  <diffuse>0.26 0.29 0.34 1</diffuse>
                 </material>
               </visual>
             </link>
@@ -260,6 +316,76 @@ def _attach_tiago_parallel_gripper(model_elem: ET.Element) -> tuple[str, str]:
                 jn = ET.SubElement(plg, 'joint_name')
                 jn.text = fn
     return ('gripper_left_finger_joint', 'gripper_right_finger_joint')
+
+
+def _inject_tiago_parallel_gripper_urdf(urdf_text: str) -> str:
+    """Sync PAL parallel-jaw gripper links & joints into TIAGo URDF for robot_state_publisher."""
+    urdf_root = ET.fromstring(urdf_text)
+    if urdf_root.find("link[@name='gripper_link']") is None:
+        urdf_root.append(
+            ET.fromstring(
+                """
+                <link name="gripper_link">
+                  <visual>
+                    <origin xyz="0.036 0 0" rpy="0 0 0"/>
+                    <geometry><box size="0.044 0.092 0.036"/></geometry>
+                  </visual>
+                  <collision>
+                    <origin xyz="0.035 0 0" rpy="0 0 0"/>
+                    <geometry><box size="0.052 0.092 0.036"/></geometry>
+                  </collision>
+                </link>
+                """
+            )
+        )
+        urdf_root.append(
+            ET.fromstring(
+                """
+                <joint name="gripper_joint" type="fixed">
+                  <parent link="arm_tool_link"/>
+                  <child link="gripper_link"/>
+                  <origin xyz="0 0 0" rpy="0 0 0"/>
+                </joint>
+                """
+            )
+        )
+    for side, y_sign in (('left', 1.0), ('right', -1.0)):
+        lname = f'gripper_{side}_finger_link'
+        jname = f'gripper_{side}_finger_joint'
+        if urdf_root.find(f"link[@name='{lname}']") is not None:
+            continue
+        y0 = 0.018 * y_sign
+        ay = int(y_sign)
+        urdf_root.append(
+            ET.fromstring(
+                f"""
+                <link name="{lname}">
+                  <visual>
+                    <origin xyz="0.030 0 0" rpy="0 0 0"/>
+                    <geometry><box size="0.056 0.012 0.022"/></geometry>
+                  </visual>
+                  <collision>
+                    <origin xyz="0.043 0 0" rpy="0 0 0"/>
+                    <geometry><box size="0.010 0.012 0.056"/></geometry>
+                  </collision>
+                </link>
+                """
+            )
+        )
+        urdf_root.append(
+            ET.fromstring(
+                f"""
+                <joint name="{jname}" type="prismatic">
+                  <parent link="arm_tool_link"/>
+                  <child link="{lname}"/>
+                  <origin xyz="0.062 {y0:.4f} 0" rpy="0 0 0"/>
+                  <axis xyz="0 {ay} 0"/>
+                  <limit lower="0.0" upper="0.068" effort="120.0" velocity="0.90"/>
+                </joint>
+                """
+            )
+        )
+    return ET.tostring(urdf_root, encoding='unicode')
 
 
 def materialize_physics_robot_assets(
@@ -334,23 +460,22 @@ def materialize_physics_robot_assets(
         urdf_text = ET.tostring(urdf_root, encoding='unicode')
 
     elif model_name == 'tiago':
+        _set_or_add_child_text(model_elem, 'self_collide', 'false')
         for lnk in model_elem.findall('link'):
             lname = lnk.attrib.get('name', '')
             _set_or_add_child_text(lnk, 'self_collide', 'false')
+            # Keep 100% of upstream PAL TIAGo <collision> meshes active against Room 315 walls/carters!
+            _ensure_world_collide_bitmask(lnk, '0xffff')
             if lname == 'base_link':
                 # Low, heavy CoM planted between drive wheels and casters -> zero arm-reaction recoil
-                _set_link_inertial(lnk, mass=60.0, inertia_diag=1.6, pose_str='0 0 0.10 0 0 0')
+                _set_link_inertial(lnk, mass=65.0, inertia_diag=1.8, pose_str='0 0 0.09 0 0 0')
             elif lname == 'torso_fixed_link':
                 _set_link_inertial(lnk, mass=4.0, inertia_diag=0.05, pose_str='0 0 0 0 0 0')
-                for col in list(lnk.findall('collision')):
-                    lnk.remove(col)
             elif lname not in TIAGO_GRAVITY_LINKS:
                 _set_or_add_child_text(lnk, 'gravity', 'false')
-                # Light, well-conditioned upper-arm inertias + strip forearm STL collisions so
-                # reaching over 0.72m tables never jacks or recoils TIAGo's wheeled chassis.
+                # Light, well-conditioned upper-arm inertias prevent CoM tipping while preserving
+                # 100% of authentic upstream PAL TIAGo STL link <collision> geometries.
                 _set_link_inertial(lnk, mass=0.08, inertia_diag=0.004, pose_str='0 0 0 0 0 0')
-                for col in list(lnk.findall('collision')):
-                    lnk.remove(col)
         for plg in model_elem.findall('plugin'):
             if 'DiffDrive' in plg.attrib.get('name', ''):
                 _set_or_add_child_text(plg, 'wheel_torque', '240')
@@ -361,6 +486,7 @@ def materialize_physics_robot_assets(
             elif jname.startswith('arm_') or jname.startswith('head_'):
                 _upgrade_joint_limits(jnt, min_effort=120.0, min_velocity=2.5, damping=3.0)
         jaw_joints = _attach_tiago_parallel_gripper(model_elem)
+        urdf_text = _inject_tiago_parallel_gripper_urdf(urdf_text)
 
     # Add Gazebo Harmonic native physics JointTrajectoryController for arm/torso/head joints
     # Gains are verified discrete-time stable at dt=0.004s (K_d * dt / I < 1.6) alongside DART's
@@ -378,9 +504,9 @@ def materialize_physics_robot_assets(
         tiago_init_map = {
             'torso_lift_joint': 0.3400,
             'arm_1_joint': 0.7696,
-            'arm_2_joint': 1.0200,
+            'arm_2_joint': 1.0600,
             'arm_3_joint': -1.3213,
-            'arm_4_joint': 2.2000,
+            'arm_4_joint': 2.3200,
             'arm_5_joint': 0.9125,
             'arm_6_joint': -1.2513,
             'arm_7_joint': -0.8711,

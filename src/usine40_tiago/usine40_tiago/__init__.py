@@ -2,6 +2,7 @@
 
 from usine40_tiago.nav_controller import (
     CORRIDOR_GRAPH,
+    CORRIDOR_SPINE,
     DEFAULT_CARRY_OFFSET,
     DEFAULT_HANDOFF_ANCHORS,
     DEFAULT_POSTURES,
@@ -10,6 +11,7 @@ from usine40_tiago.nav_controller import (
     GRIPPER_CLOSE_POS,
     GRIPPER_OPEN_POS,
     MISSION_ALIASES,
+    ROOM315_WALL_BOXES,
     TIAGO_JOINT_LIMITS,
     TIAGO_JOINT_NAMES,
     VALID_MISSIONS,
@@ -21,6 +23,9 @@ from usine40_tiago.nav_controller import (
     compute_carried_workpiece_pose,
     compute_corridor_path,
     compute_diff_drive_cmd,
+    compute_min_tiago_clearance_m,
+    compute_tiago_arm_fk_world,
+    evaluate_posture_convergence,
     find_nearest_waypoint,
     interpolate_posture_trajectory,
     odom_to_world,
@@ -37,6 +42,7 @@ from usine40_tiago.nav_controller import (
 
 __all__ = [
     'CORRIDOR_GRAPH',
+    'CORRIDOR_SPINE',
     'DEFAULT_CARRY_OFFSET',
     'DEFAULT_HANDOFF_ANCHORS',
     'DEFAULT_POSTURES',
@@ -45,6 +51,7 @@ __all__ = [
     'GRIPPER_CLOSE_POS',
     'GRIPPER_OPEN_POS',
     'MISSION_ALIASES',
+    'ROOM315_WALL_BOXES',
     'TIAGO_JOINT_LIMITS',
     'TIAGO_JOINT_NAMES',
     'VALID_MISSIONS',
@@ -56,6 +63,9 @@ __all__ = [
     'compute_carried_workpiece_pose',
     'compute_corridor_path',
     'compute_diff_drive_cmd',
+    'compute_min_tiago_clearance_m',
+    'compute_tiago_arm_fk_world',
+    'evaluate_posture_convergence',
     'find_nearest_waypoint',
     'interpolate_posture_trajectory',
     'odom_to_world',

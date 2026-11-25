@@ -99,7 +99,12 @@ class TestHmiStateStore(unittest.TestCase):
         })
         yaw = quaternion_to_yaw(0.0, 0.0, math.sin(math.pi / 4.0), math.cos(math.pi / 4.0))
         self.assertAlmostEqual(yaw, math.pi / 2.0, places=4)
-        store.update_pose('tiago', -10.45, -1.85, 0.0, -math.pi / 2.0)
+        store.update_pose('tiago', -11.66, -2.98, 0.0, 0.0)
+        store.update_tiago_cmd_vel(0.55, -0.22)
+        store.update_tiago_joints(
+            ['torso_lift_joint', 'arm_1_joint', 'gripper_left_finger_joint', 'gripper_right_finger_joint'],
+            [0.0624, 0.7696, 0.032, 0.032],
+        )
         store.update_pose('human', -12.80, -1.60, 0.0, 0.0)
         store.update_robot_joints('poste_a', [0.0, -0.5, 1.0, 0.0, -0.8, 0.2])
         store.update_shuttle_state('left', {
@@ -129,7 +134,11 @@ class TestHmiStateStore(unittest.TestCase):
         snap = store.snapshot()
         self.assertTrue(snap['safety']['human_in_collab_zone'])
         self.assertAlmostEqual(snap['safety']['tiago_speed_scale'], 0.35, places=2)
-        self.assertAlmostEqual(snap['tiago_pose']['x'], -10.45, places=2)
+        self.assertAlmostEqual(snap['tiago_pose']['x'], -11.66, places=2)
+        self.assertAlmostEqual(snap['tiago_pose']['y'], -2.98, places=2)
+        self.assertAlmostEqual(snap['tiago_cmd_vel']['linear_x'], 0.55, places=2)
+        self.assertIn('PAL', snap['tiago_model'])
+        self.assertAlmostEqual(snap['robot_joints']['tiago']['torso_lift_m'], 0.0624, places=3)
         self.assertNotIn('bridge_pose', snap)
         self.assertEqual(snap['inter_bloc_link'], 'tiago')
         self.assertEqual(len(snap['robot_joints']['poste_a']['joints_deg']), 6)
@@ -288,6 +297,9 @@ class TestHmiHttpServer(unittest.TestCase):
         self.assertIn('Synoptique Temps Réel', text)
         self.assertIn('PlanSys2', text)
         self.assertIn('LIAISON INTER-BLOCS TIAGo', text)
+        self.assertIn('carterGaucheWalls', text)
+        self.assertIn('carterDroitWalls', text)
+        self.assertIn('PAL TIAGo', text)
         self.assertNotIn('montracBridge', text)
         self.assertNotIn('PONT INTER-CELLULES', text)
 

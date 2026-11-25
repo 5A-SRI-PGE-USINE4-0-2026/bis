@@ -1,11 +1,11 @@
-"""Pure-Python navigation, SE(2) odometry transform, corridor planner, and mission planner for TIAGo.
+"""Pure-Python navigation, SE(2)/SE(3) kinematics, 3D wall clearance, and mission planner for TIAGo.
 
-Zero ROS 2 runtime dependencies so SE(2) transforms, collision-free north-corridor
-routing (including exclusive Bloc A -> Bloc B inter-bloc transport with zero wasted
-back-and-forth detours), precision differential-drive docking with bounded acceleration
-slew-rate limiting, ISO/TS 15066 speed scaling, minimum-jerk 10-DOF arm trajectory
-interpolation, physical parallel-jaw grasp/release sequencing, and TIAGo joint-limit
-safety checks can be unit-tested offline with pytest.
+Zero ROS 2 runtime dependencies so SE(2) odometry transforms, collision-free central-bay &
+north-corridor routing (with zero redundant detours), 4 mm / 0.005 rad differential-drive
+docking with bounded acceleration slew-rate limiting, ISO/TS 15066 speed scaling, 25 Hz
+minimum-jerk 10-DOF arm trajectory interpolation, closed-loop /tiago1/joint_states
+convergence checks, and exact 3D SE(3) link-vs-wall clearance verification can be unit-tested
+offline with pytest.
 """
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ from typing import Any, Mapping, Sequence
 
 
 DEFAULT_SPAWN_POSE: tuple[float, float, float, float] = (-12.80, -1.20, 0.0, -1.5708)
-DEFAULT_CARRY_OFFSET: tuple[float, float, float] = (0.381, 0.0, 0.920)
-GRIPPER_OPEN_POS: float = 0.030
+DEFAULT_CARRY_OFFSET: tuple[float, float, float] = (0.580, 0.0, 0.920)
+GRIPPER_OPEN_POS: float = 0.064
 GRIPPER_CLOSE_POS: float = 0.000
 
 VALID_MISSIONS: tuple[str, ...] = (
@@ -51,17 +51,18 @@ WAYPOINT_ALIASES: dict[str, str] = {
     'expedition_2': 'expedition_p2',
 }
 
-# Calibrated north logistics corridor waypoints Y in [-1.97, -1.20] (reach_x = +0.580 m straight ahead).
+# Calibrated collision-free north-corridor + central-collaborative-bay waypoints [x, y, yaw].
 DEFAULT_WAYPOINTS: dict[str, tuple[float, float, float]] = {
-    'home': (-12.80, -1.60, -1.5708),
-    'corridor_east': (-10.45, -1.60, 3.1416),
+    'home': (-12.80, -1.55, -1.5708),
     'stock': (-9.00, -1.60, 1.5708),
-    'poste_a': (-10.45, -1.97, -1.5708),
-    'poste_a_out': (-10.45, -1.97, -1.5708),
-    'corridor_center': (-12.80, -1.60, 3.1416),
-    'poste_b': (-15.05, -1.97, -1.5708),
-    'poste_b_in': (-15.05, -1.97, -1.5708),
-    'corridor_west': (-15.05, -1.60, 3.1416),
+    'corridor_east': (-10.45, -1.55, 3.1416),
+    'corridor_center': (-12.80, -1.55, -1.5708),
+    'bay_center': (-12.80, -3.05, -1.5708),
+    'poste_a': (-11.66, -2.98, 0.0000),
+    'poste_a_out': (-11.66, -2.98, 0.0000),
+    'poste_b': (-13.96, -3.18, 3.1416),
+    'poste_b_in': (-13.96, -3.18, 3.1416),
+    'corridor_west': (-15.05, -1.55, 3.1416),
     'expedition': (-16.48, -1.60, 1.5708),
     'expedition_p2': (-16.72, -1.60, 1.5708),
 }
@@ -69,37 +70,65 @@ DEFAULT_WAYPOINTS: dict[str, tuple[float, float, float]] = {
 # Calibrated physical tabletop handoff anchors (world x, y, z_table_top, yaw) at reach_x = +0.580 m.
 DEFAULT_HANDOFF_ANCHORS: dict[str, tuple[float, float, float, float]] = {
     'stock': (-9.00, -1.02, 0.7200, 0.0),
-    'poste_a_in': (-10.45, -2.55, 0.6324, 0.0),
-    'poste_a_out': (-10.45, -2.55, 0.6324, 0.0),
-    'poste_b_in': (-15.05, -2.55, 0.6324, 0.0),
-    'poste_b_out': (-15.05, -2.55, 0.6324, 0.0),
+    'poste_a_in': (-11.08, -2.98, 0.6324, 0.0),
+    'poste_a_out': (-11.08, -2.98, 0.6324, 0.0),
+    'poste_b_in': (-14.54, -3.18, 0.6324, 0.0),
+    'poste_b_out': (-14.54, -3.18, 0.6324, 0.0),
     'world_expedition': (-16.48, -1.02, 0.7200, 0.0),
     'expedition': (-16.48, -1.02, 0.7200, 0.0),
     'expedition_p2': (-16.72, -1.02, 0.7200, 0.0),
 }
 
-# Undirected collision-free corridor connectivity graph.
-# Longitudinal travel flows along the y = -1.60 m north corridor spine while Poste A (x=-10.45)
-# and Poste B (x=-15.05) dock orthogonally straight South along -Y so TIAGo arrives facing -pi/2.
+# Undirected collision-free corridor + central collaborative bay connectivity graph.
 CORRIDOR_SPINE: tuple[str, ...] = (
     'corridor_east',
     'corridor_center',
     'corridor_west',
+    'bay_center',
 )
 
 CORRIDOR_GRAPH: dict[str, tuple[str, ...]] = {
     'home': ('corridor_center',),
     'stock': ('corridor_east',),
-    'poste_a': ('corridor_east',),
-    'poste_a_out': ('corridor_east',),
-    'poste_b': ('corridor_west',),
-    'poste_b_in': ('corridor_west',),
+    'corridor_east': ('stock', 'corridor_center'),
+    'corridor_center': ('home', 'corridor_east', 'corridor_west', 'bay_center'),
+    'bay_center': ('corridor_center', 'poste_a', 'poste_a_out', 'poste_b', 'poste_b_in'),
+    'poste_a': ('bay_center',),
+    'poste_a_out': ('bay_center',),
+    'poste_b': ('bay_center',),
+    'poste_b_in': ('bay_center',),
+    'corridor_west': ('corridor_center', 'expedition', 'expedition_p2'),
     'expedition': ('corridor_west',),
     'expedition_p2': ('corridor_west',),
-    'corridor_east': ('stock', 'poste_a', 'poste_a_out', 'corridor_center'),
-    'corridor_center': ('home', 'corridor_east', 'corridor_west'),
-    'corridor_west': ('poste_b', 'poste_b_in', 'expedition', 'expedition_p2', 'corridor_center'),
 }
+
+# Exact 3D axis-aligned bounding boxes (name, cx, cy, cz, sx, sy, sz) of all safety carter walls
+# and Room 315 perimeter walls from STL mesh geometry audit (#71).
+ROOM315_WALL_BOXES: tuple[tuple[str, float, float, float, float, float, float], ...] = (
+    # room315_carter_gauche_1 (Bloc A)
+    ('cg_north_wall', -10.4745, -2.3548, 1.2125, 1.2450, 0.0460, 2.4250),
+    ('cg_ne_wall', -9.8750, -2.9553, 1.2125, 0.0460, 1.2450, 2.4250),
+    ('cg_mid_jog_wall', -9.6030, -3.5555, 1.2125, 0.5900, 0.0460, 2.4250),
+    ('cg_east_wall', -9.3412, -4.7282, 1.2125, 0.0664, 2.3900, 2.4250),
+    ('cg_se_wall', -9.6576, -5.9005, 1.2125, 0.6953, 0.0460, 2.4250),
+    ('cg_south_wall', -10.8351, -6.4546, 1.2125, 1.7504, 0.0463, 2.4250),
+    # room315_carter_droit_1 (Bloc B)
+    ('cd_north_wall', -15.0125, -2.3520, 1.2125, 1.2450, 0.0460, 2.4250),
+    ('cd_nw_wall', -15.6130, -2.9515, 1.2125, 0.0460, 1.2450, 2.4250),
+    ('cd_mid_jog_wall', -15.8860, -3.5513, 1.2125, 0.5900, 0.0460, 2.4250),
+    ('cd_west_wall', -16.1502, -4.7236, 1.2125, 0.0655, 2.3900, 2.4250),
+    ('cd_sw_wall', -15.8354, -5.8964, 1.2125, 0.6951, 0.0460, 2.4250),
+    ('cd_south_wall', -14.6581, -6.4524, 1.2125, 1.7505, 0.0463, 2.4250),
+    # Room 315 perimeter walls
+    ('room315_west_wall', -17.978, -2.730, 1.675, 0.115, 10.580, 3.350),
+    ('room315_north_wall', -12.720, 2.508, 1.675, 10.635, 0.118, 3.350),
+    ('room315_south_wall', -12.712, -7.717, 1.675, 10.635, 0.608, 3.350),
+    ('room315_east_south_wall', -7.460, -4.600, 1.675, 0.130, 6.820, 3.350),
+    ('room315_east_north_wall', -7.463, 1.135, 1.675, 0.130, 2.850, 3.350),
+    # Yaskawa robot base pedestals (conservative 0.34 x 0.34 x 0.90 m keep-out columns)
+    ('yaskawa_hc10dt_1_base', -10.4366, -3.00, 1.07, 0.34, 0.34, 0.90),
+    ('yaskawa_hc10_1_base', -15.1622, -3.00, 1.07, 0.34, 0.34, 0.90),
+)
 
 # Mirrors TIAGO_WITH_ARM_JOINTS and TIAGO_WITH_ARM_JOINT_LIMITS from
 # mfja_robot_control_config/scripts/robot_joint_command.py.
@@ -129,27 +158,28 @@ TIAGO_JOINT_LIMITS: tuple[tuple[float, float], ...] = (
     (-1.0471975512, 0.7853981634),
 )
 
-# Pre-solved 10-DOF top-down vertical-torso postures:
+# Pre-solved 10-DOF sagittal-plane & vertical-torso postures (#71):
 # arm_tool_link +X points straight down (0, 0, -1) at reach_x = +0.580 m;
-# lowering/lifting between reach_high and grasp_*/place_* moves ONLY torso_lift_joint!
+# stow/pre_grasp/reach_high/grasp_*/place_*/carry share arm_1 = 0.7696 so the arm NEVER swings sideways!
 DEFAULT_POSTURES: dict[str, tuple[float, ...]] = {
-    'stow': (0.08, 0.20, -1.30, -0.20, 1.90, -1.50, 1.30, 0.00, 0.00, -0.15),
-    'reach_high': (0.2800, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.0, -0.35),
+    'stow': (0.3400, 0.7696, 1.0600, -1.3213, 2.3200, 0.9125, -1.2513, -0.8711, 0.00, -0.25),
+    'pre_grasp': (0.2800, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.35),
+    'reach_high': (0.2800, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.35),
     'grasp_stock_exp': (
-        0.1476, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.0, -0.45
+        0.1500, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45
     ),
     'place_stock_exp': (
-        0.1515, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.0, -0.45
+        0.1560, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45
     ),
     'grasp_poste_ab': (
-        0.0600, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.0, -0.45
+        0.0624, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45
     ),
     'place_poste_ab': (
-        0.0640, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.0, -0.45
+        0.0685, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45
     ),
-    'carry': (0.2400, 0.2362, 1.0200, -2.1138, 2.1135, 1.0981, -1.3500, -0.6120, 0.0, -0.20),
+    'carry': (0.3000, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.30),
     'reach_table': (
-        0.0600, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.0, -0.45
+        0.0624, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.00, -0.45
     ),
 }
 
@@ -165,10 +195,7 @@ class PostureTrajectoryPoint:
 
 @dataclass(frozen=True)
 class MissionStep:
-    """Single atomic step in a TIAGo physical mobile manipulation & transport mission.
-
-    ``kind`` is one of ``'posture'``, ``'gripper'``, ``'navigate'``, or ``'attach'``.
-    """
+    """Single atomic step in a TIAGo physical mobile manipulation & transport mission."""
 
     kind: str
     target: str
@@ -181,21 +208,21 @@ class MissionStep:
 
 @dataclass(frozen=True)
 class DiffDriveParams:
-    """Gains, acceleration bounds, and tolerances for TIAGo differential-drive tracking."""
+    """Gains, acceleration bounds, and 4 mm / 0.005 rad dock tolerances for TIAGo."""
 
     max_linear_vel: float = 0.45
     max_angular_vel: float = 0.90
-    min_linear_vel: float = 0.025
-    min_angular_vel: float = 0.04
+    min_linear_vel: float = 0.012
+    min_angular_vel: float = 0.018
     max_linear_accel: float = 0.60
     max_angular_accel: float = 1.60
     k_linear: float = 1.40
-    k_angular: float = 2.20
-    k_yaw: float = 2.20
+    k_angular: float = 2.60
+    k_yaw: float = 2.40
     pos_tol: float = 0.08
     yaw_tol: float = 0.10
-    dock_pos_tol: float = 0.015
-    dock_yaw_tol: float = 0.018
+    dock_pos_tol: float = 0.004
+    dock_yaw_tol: float = 0.005
     heading_align_threshold_rad: float = 0.45
 
     @classmethod
@@ -266,10 +293,7 @@ def odom_to_world(
     odom_y: float,
     odom_yaw: float,
 ) -> tuple[float, float, float]:
-    """Exact 2D SE(2) rigid transform from TIAGo odometry frame to world frame.
-
-    ``T_world_robot = T_world_spawn * T_spawn_robot``
-    """
+    """Exact 2D SE(2) rigid transform from TIAGo odometry frame to world frame."""
     c = math.cos(float(spawn_yaw))
     s = math.sin(float(spawn_yaw))
     ox = float(odom_x)
@@ -299,6 +323,195 @@ def compute_carried_workpiece_pose(
     return (wx, wy, wz, wrap_angle(float(robot_yaw)))
 
 
+# ----------------------------------------------------------------------
+# Exact 3D SE(3) TIAGo Forward Kinematics & Link-vs-Wall Clearance
+# ----------------------------------------------------------------------
+def _mat4_mul(a: list[list[float]], b: list[list[float]]) -> list[list[float]]:
+    return [
+        [sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)]
+        for i in range(4)
+    ]
+
+
+def _mat4_pose(
+    x: float,
+    y: float,
+    z: float,
+    roll: float = 0.0,
+    pitch: float = 0.0,
+    yaw: float = 0.0,
+) -> list[list[float]]:
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    return [
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr, x],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr, y],
+        [-sp, cp * sr, cp * cr, z],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def _mat4_point(m: list[list[float]], px: float, py: float, pz: float) -> tuple[float, float, float]:
+    return (
+        m[0][0] * px + m[0][1] * py + m[0][2] * pz + m[0][3],
+        m[1][0] * px + m[1][1] * py + m[1][2] * pz + m[1][3],
+        m[2][0] * px + m[2][1] * py + m[2][2] * pz + m[2][3],
+    )
+
+
+def compute_tiago_arm_fk_world(
+    robot_x: float,
+    robot_y: float,
+    robot_yaw: float,
+    posture: Sequence[float],
+    *,
+    robot_z: float = 0.0,
+    gripper_pos: float = GRIPPER_OPEN_POS,
+) -> dict[str, tuple[float, float, float]]:
+    """Compute exact world ``(x, y, z)`` positions of all TIAGo links & gripper pads from SDF."""
+    q = validate_tiago_posture(posture)
+    half_pi = 0.5 * math.pi
+
+    t_base = _mat4_pose(float(robot_x), float(robot_y), float(robot_z), 0.0, 0.0, float(robot_yaw))
+    t_torso_fixed = _mat4_mul(t_base, _mat4_pose(-0.062, 0.0, 0.193))
+    t_torso_lift = _mat4_mul(t_torso_fixed, _mat4_pose(0.0, 0.0, 0.597 + q[0]))
+
+    t_arm1 = _mat4_mul(
+        _mat4_mul(t_torso_lift, _mat4_pose(0.15505, 0.014, -0.151, 0.0, 0.0, -half_pi)),
+        _mat4_pose(0.0, 0.0, 0.0, 0.0, 0.0, q[1]),
+    )
+    t_arm2 = _mat4_mul(
+        _mat4_mul(t_arm1, _mat4_pose(0.125, 0.0195, -0.031, half_pi, 0.0, 0.0)),
+        _mat4_pose(0.0, 0.0, 0.0, 0.0, 0.0, q[2]),
+    )
+    t_arm3 = _mat4_mul(
+        _mat4_mul(t_arm2, _mat4_pose(0.0895, 0.0, -0.0015, -half_pi, 0.0, half_pi)),
+        _mat4_pose(0.0, 0.0, 0.0, 0.0, 0.0, q[3]),
+    )
+    t_arm4 = _mat4_mul(
+        _mat4_mul(t_arm3, _mat4_pose(-0.02, -0.027, -0.222, -half_pi, -half_pi, 0.0)),
+        _mat4_pose(0.0, 0.0, 0.0, 0.0, 0.0, q[4]),
+    )
+    t_arm5 = _mat4_mul(
+        _mat4_mul(t_arm4, _mat4_pose(-0.162, 0.02, 0.027, half_pi, -half_pi, -half_pi)),
+        _mat4_pose(0.0, 0.0, 0.0, 0.0, 0.0, q[5]),
+    )
+    t_arm6 = _mat4_mul(
+        _mat4_mul(t_arm5, _mat4_pose(0.0, 0.0, 0.15, 0.0, -half_pi, -half_pi)),
+        _mat4_pose(0.0, 0.0, 0.0, 0.0, 0.0, q[6]),
+    )
+    t_arm7 = _mat4_mul(
+        _mat4_mul(t_arm6, _mat4_pose(0.0, 0.0, 0.0, half_pi, 0.0, half_pi)),
+        _mat4_pose(0.0, 0.0, 0.0, 0.0, 0.0, q[7]),
+    )
+    t_tool = _mat4_mul(t_arm7, _mat4_pose(0.0, 0.0, 0.046, half_pi, -half_pi, math.pi))
+
+    jaw_y = 0.018 + max(0.0, float(gripper_pos))
+    return {
+        'base_link': _mat4_point(t_base, 0.0, 0.0, 0.22),
+        'torso_fixed_link': _mat4_point(t_torso_fixed, 0.0, 0.0, 0.20),
+        'torso_lift_link': _mat4_point(t_torso_lift, 0.0, 0.0, -0.10),
+        'arm_1_link': _mat4_point(t_arm1, 0.0, 0.0, 0.0),
+        'arm_2_link': _mat4_point(t_arm2, 0.0, 0.0, 0.0),
+        'arm_3_link': _mat4_point(t_arm3, 0.0, 0.0, -0.11),
+        'arm_4_link': _mat4_point(t_arm4, 0.0, 0.0, 0.0),
+        'arm_5_link': _mat4_point(t_arm5, 0.0, 0.0, 0.075),
+        'arm_6_link': _mat4_point(t_arm6, 0.0, 0.0, 0.0),
+        'arm_7_link': _mat4_point(t_arm7, 0.0, 0.0, 0.02),
+        'arm_tool_link': _mat4_point(t_tool, 0.0, 0.0, 0.0),
+        'gripper_tcp': _mat4_point(t_tool, 0.105, 0.0, 0.0),
+        'gripper_left_finger_link': _mat4_point(t_tool, 0.105, jaw_y, 0.0),
+        'gripper_right_finger_link': _mat4_point(t_tool, 0.105, -jaw_y, 0.0),
+    }
+
+
+def _point_to_aabb_distance(
+    px: float,
+    py: float,
+    pz: float,
+    cx: float,
+    cy: float,
+    cz: float,
+    sx: float,
+    sy: float,
+    sz: float,
+) -> float:
+    dx = max(abs(px - cx) - 0.5 * sx, 0.0)
+    dy = max(abs(py - cy) - 0.5 * sy, 0.0)
+    dz = max(abs(pz - cz) - 0.5 * sz, 0.0)
+    outside = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if outside > 0.0:
+        return outside
+    # Signed penetration depth if point is inside box
+    ix = 0.5 * sx - abs(px - cx)
+    iy = 0.5 * sy - abs(py - cy)
+    iz = 0.5 * sz - abs(pz - cz)
+    return -min(ix, iy, iz)
+
+
+def compute_min_tiago_clearance_m(
+    robot_x: float,
+    robot_y: float,
+    robot_yaw: float,
+    posture: Sequence[float],
+    *,
+    obstacles: Sequence[tuple[str, float, float, float, float, float, float]] = ROOM315_WALL_BOXES,
+    gripper_pos: float = GRIPPER_OPEN_POS,
+) -> tuple[float, str, str]:
+    """Return ``(min_clearance_m, closest_link, closest_obstacle)`` in 3D world coordinates."""
+    fk = compute_tiago_arm_fk_world(
+        robot_x, robot_y, robot_yaw, posture, gripper_pos=gripper_pos
+    )
+    link_radii: tuple[tuple[str, float], ...] = (
+        ('base_link', 0.220),
+        ('torso_fixed_link', 0.130),
+        ('torso_lift_link', 0.130),
+        ('arm_1_link', 0.060),
+        ('arm_2_link', 0.060),
+        ('arm_3_link', 0.055),
+        ('arm_4_link', 0.060),
+        ('arm_5_link', 0.045),
+        ('arm_6_link', 0.040),
+        ('arm_7_link', 0.035),
+        ('arm_tool_link', 0.044),
+        ('gripper_tcp', 0.030),
+        ('gripper_left_finger_link', 0.025),
+        ('gripper_right_finger_link', 0.025),
+    )
+    segments = (
+        ('arm_1_link', 'arm_2_link', 0.055),
+        ('arm_2_link', 'arm_4_link', 0.055),
+        ('arm_4_link', 'arm_6_link', 0.045),
+        ('arm_6_link', 'gripper_tcp', 0.035),
+    )
+
+    samples: list[tuple[str, float, float, float, float]] = [
+        (lname, *fk[lname], rad) for lname, rad in link_radii
+    ]
+    for a_name, b_name, seg_rad in segments:
+        ax, ay, az = fk[a_name]
+        bx, by, bz = fk[b_name]
+        samples.append(
+            (f'{a_name}->{b_name}', 0.5 * (ax + bx), 0.5 * (ay + by), 0.5 * (az + bz), seg_rad)
+        )
+
+    min_clear = float('inf')
+    best_link = ''
+    best_obs = ''
+    for lname, px, py, pz, rad in samples:
+        for oname, cx, cy, cz, sx, sy, sz in obstacles:
+            d = _point_to_aabb_distance(px, py, pz, cx, cy, cz, sx, sy, sz) - rad
+            if d < min_clear:
+                min_clear = d
+                best_link = lname
+                best_obs = oname
+    return (min_clear, best_link, best_obs)
+
+
+# ----------------------------------------------------------------------
+# Waypoint routing, diff-drive docking, and closed-loop joint verification
+# ----------------------------------------------------------------------
 def resolve_waypoint_name(
     waypoint: str,
     waypoints: Mapping[str, Sequence[float]] = DEFAULT_WAYPOINTS,
@@ -383,7 +596,7 @@ def compute_corridor_path(
     goal_wp: str,
     waypoints: Mapping[str, Sequence[float]] = DEFAULT_WAYPOINTS,
 ) -> list[str]:
-    """Compute a collision-free north-corridor waypoint sequence from start to goal."""
+    """Compute a collision-free north-corridor / central-bay waypoint sequence."""
     raw_goal = str(goal_wp or '').strip()
     if raw_goal in waypoints:
         goal_name = raw_goal
@@ -516,13 +729,9 @@ def compute_diff_drive_cmd(
     params: DiffDriveParams | Mapping[str, Any] | None = None,
     *,
     align_final_yaw: bool = True,
+    in_final_yaw_align: bool = False,
 ) -> tuple[float, float, bool]:
-    """Compute smooth rotate-then-drive-then-align diff-drive velocity commands.
-
-    Uses ``dock_pos_tol`` / ``dock_yaw_tol`` when ``align_final_yaw=True`` so TIAGo's
-    parallel-jaw gripper at ``+0.580 m`` aligns within millimeters of the workpiece neck,
-    while using ``pos_tol`` pass-through tolerance on intermediate corridor spine nodes.
-    """
+    """Compute smooth rotate-then-drive-then-align diff-drive velocity commands."""
     cfg = DiffDriveParams.from_any(params)
 
     raw_scale = float(speed_scale)
@@ -536,14 +745,15 @@ def compute_diff_drive_cmd(
 
     eff_pos_tol = cfg.dock_pos_tol if align_final_yaw else cfg.pos_tol
     eff_yaw_tol = cfg.dock_yaw_tol if align_final_yaw else cfg.yaw_tol
+    hyst_pos_tol = max(3.0 * eff_pos_tol, 0.014) if in_final_yaw_align else eff_pos_tol
 
-    if dist <= eff_pos_tol:
+    if dist <= hyst_pos_tol:
         if not align_final_yaw:
             return (0.0, 0.0, True)
         yaw_err = wrap_angle(float(target_yaw) - float(cur_yaw))
         if abs(yaw_err) <= eff_yaw_tol:
             return (0.0, 0.0, True)
-        v_ang_brake = math.sqrt(2.0 * max(0.2, 0.75 * cfg.max_angular_accel) * abs(yaw_err))
+        v_ang_brake = math.sqrt(2.0 * max(0.2, 0.65 * cfg.max_angular_accel) * abs(yaw_err))
         v_ang_mag = min(cfg.max_angular_vel, cfg.k_yaw * abs(yaw_err), v_ang_brake)
         v_ang_mag = max(cfg.min_angular_vel, v_ang_mag)
         return (0.0, math.copysign(v_ang_mag, yaw_err) * scale, False)
@@ -552,13 +762,13 @@ def compute_diff_drive_cmd(
     heading_err = wrap_angle(desired_heading - float(cur_yaw))
 
     if abs(heading_err) > cfg.heading_align_threshold_rad:
-        v_ang_brake = math.sqrt(2.0 * max(0.2, 0.75 * cfg.max_angular_accel) * abs(heading_err))
+        v_ang_brake = math.sqrt(2.0 * max(0.2, 0.65 * cfg.max_angular_accel) * abs(heading_err))
         v_ang_mag = min(cfg.max_angular_vel, cfg.k_angular * abs(heading_err), v_ang_brake)
         v_ang_mag = max(cfg.min_angular_vel, v_ang_mag)
         return (0.0, math.copysign(v_ang_mag, heading_err) * scale, False)
 
     if align_final_yaw:
-        v_lin_brake = math.sqrt(2.0 * max(0.15, 0.70 * cfg.max_linear_accel) * dist)
+        v_lin_brake = math.sqrt(2.0 * max(0.15, 0.60 * cfg.max_linear_accel) * dist)
         v_lin_raw = min(cfg.max_linear_vel, cfg.k_linear * dist, v_lin_brake)
     else:
         v_lin_raw = min(cfg.max_linear_vel, cfg.k_linear * dist + 0.12)
@@ -616,6 +826,33 @@ def validate_tiago_posture(positions: Sequence[float]) -> tuple[float, ...]:
     return tuple(validated)
 
 
+def evaluate_posture_convergence(
+    actual_positions: Sequence[float],
+    target_positions: Sequence[float],
+    *,
+    prismatic_tol_m: float = 0.012,
+    revolute_tol_rad: float = 0.035,
+) -> tuple[bool, float, str]:
+    """Verify closed-loop /tiago1/joint_states convergence against target posture."""
+    expected = len(TIAGO_JOINT_NAMES)
+    if len(actual_positions) != expected or len(target_positions) != expected:
+        raise ValueError(f'Expected {expected} joint values for convergence check.')
+    converged = True
+    worst_err = 0.0
+    worst_joint = TIAGO_JOINT_NAMES[0]
+    for idx, (jname, act, tgt) in enumerate(
+        zip(TIAGO_JOINT_NAMES, actual_positions, target_positions, strict=True)
+    ):
+        err = abs(float(act) - float(tgt))
+        tol = float(prismatic_tol_m) if idx == 0 else float(revolute_tol_rad)
+        if err > worst_err:
+            worst_err = err
+            worst_joint = jname
+        if err > tol:
+            converged = False
+    return (converged, worst_err, worst_joint)
+
+
 def interpolate_posture_trajectory(
     start_positions: Sequence[float],
     target_positions: Sequence[float],
@@ -623,12 +860,7 @@ def interpolate_posture_trajectory(
     *,
     rate_hz: float = 25.0,
 ) -> list[PostureTrajectoryPoint]:
-    """Generate a smooth minimum-jerk multi-point 10-DOF TIAGo JointTrajectory.
-
-    Uses a C2-continuous quintic time-scaling profile ``10*u^3 - 15*u^4 + 6*u^5``
-    from ``start_positions`` (clamped to SDF limits) to ``target_positions``
-    (strictly validated against SDF limits) with zero endpoint velocities.
-    """
+    """Generate a smooth minimum-jerk multi-point 10-DOF TIAGo JointTrajectory."""
     q_start = clamp_tiago_posture(start_positions)
     q_target = validate_tiago_posture(target_positions)
     dur = max(0.10, float(duration_sec))
@@ -684,14 +916,7 @@ def plan_transport_mission(
     part_id: str = '',
     waypoints: Mapping[str, Sequence[float]] = DEFAULT_WAYPOINTS,
 ) -> tuple[MissionStep, ...]:
-    """Build the validated ordered physical pick/carry/place step sequence for TIAGo.
-
-    Uses real parallel-jaw actuation (``gripper`` ``open`` / ``close``), pure vertical
-    torso approach/retract (``reach_high`` <-> ``grasp_*`` / ``place_*``), upright retracted
-    ``carry`` posture, side-by-side Expedition dropoff slots for multi-part batches, and
-    finishes stowed directly at its dropoff station with zero redundant corridor_center
-    or home detours.
-    """
+    """Build the validated ordered physical pick/carry/place step sequence for TIAGo."""
     canonical = validate_mission(mission)
 
     if canonical == 'PICK_STOCK_DELIVER_POSTE_A':
@@ -711,11 +936,11 @@ def plan_transport_mission(
                 'posture', 'reach_high', 'LIFTING_FROM_STOCK', 0.45, 0.50, duration_sec=0.9
             ),
             MissionStep(
-                'posture', 'carry', 'CARRY_POSTURE_FOR_TRANSIT', 0.50, 0.56, duration_sec=1.0
+                'posture', 'carry', 'CARRY_POSTURE_FOR_TRANSIT', 0.50, 0.56, duration_sec=0.8
             ),
             MissionStep('navigate', 'poste_a', 'DRIVING_TO_POSTE_A', 0.56, 0.78),
             MissionStep(
-                'posture', 'reach_high', 'APPROACHING_ABOVE_POSTE_A', 0.78, 0.83, duration_sec=1.0
+                'posture', 'reach_high', 'APPROACHING_ABOVE_POSTE_A', 0.78, 0.83, duration_sec=0.8
             ),
             MissionStep(
                 'posture', 'place_poste_ab', 'DESCENDING_AT_POSTE_A', 0.83, 0.88, duration_sec=0.9
@@ -727,7 +952,7 @@ def plan_transport_mission(
             MissionStep(
                 'posture', 'reach_high', 'RETRACTING_ABOVE_POSTE_A', 0.93, 0.96, duration_sec=0.8
             ),
-            MissionStep('posture', 'stow', 'STOWING_ARM', 0.96, 1.00, duration_sec=1.0),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.96, 1.00, duration_sec=0.9),
         )
 
     if canonical == 'PICK_POSTE_A_DELIVER_POSTE_B':
@@ -754,11 +979,11 @@ def plan_transport_mission(
                 'posture', 'reach_high', 'LIFTING_FROM_POSTE_A', 0.39, 0.45, duration_sec=0.9
             ),
             MissionStep(
-                'posture', 'carry', 'CARRY_POSTURE_FOR_TRANSIT', 0.45, 0.51, duration_sec=1.0
+                'posture', 'carry', 'CARRY_POSTURE_FOR_TRANSIT', 0.45, 0.51, duration_sec=0.8
             ),
-            MissionStep('navigate', 'poste_b', 'DRIVING_A_TO_B_CORRIDOR', 0.51, 0.78),
+            MissionStep('navigate', 'poste_b', 'DRIVING_A_TO_B_CENTRAL_BAY', 0.51, 0.78),
             MissionStep(
-                'posture', 'reach_high', 'APPROACHING_ABOVE_POSTE_B', 0.78, 0.83, duration_sec=1.0
+                'posture', 'reach_high', 'APPROACHING_ABOVE_POSTE_B', 0.78, 0.83, duration_sec=0.8
             ),
             MissionStep(
                 'posture', 'place_poste_ab', 'DESCENDING_AT_POSTE_B', 0.83, 0.88, duration_sec=0.9
@@ -775,7 +1000,7 @@ def plan_transport_mission(
             MissionStep(
                 'posture', 'reach_high', 'RETRACTING_ABOVE_POSTE_B', 0.93, 0.96, duration_sec=0.8
             ),
-            MissionStep('posture', 'stow', 'STOWING_ARM', 0.96, 1.00, duration_sec=1.0),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.96, 1.00, duration_sec=0.9),
         )
 
     if canonical == 'PICK_POSTE_B_DELIVER_EXPEDITION':
@@ -803,11 +1028,11 @@ def plan_transport_mission(
                 'posture', 'reach_high', 'LIFTING_FROM_POSTE_B', 0.39, 0.45, duration_sec=0.9
             ),
             MissionStep(
-                'posture', 'carry', 'CARRY_POSTURE_FOR_TRANSIT', 0.45, 0.51, duration_sec=1.0
+                'posture', 'carry', 'CARRY_POSTURE_FOR_TRANSIT', 0.45, 0.51, duration_sec=0.8
             ),
             MissionStep('navigate', exp_wp, 'DRIVING_TO_EXPEDITION', 0.51, 0.78),
             MissionStep(
-                'posture', 'reach_high', 'APPROACHING_ABOVE_EXPEDITION', 0.78, 0.83, duration_sec=1.0
+                'posture', 'reach_high', 'APPROACHING_ABOVE_EXPEDITION', 0.78, 0.83, duration_sec=0.8
             ),
             MissionStep(
                 'posture',
@@ -836,7 +1061,7 @@ def plan_transport_mission(
                 0.96,
                 duration_sec=0.8,
             ),
-            MissionStep('posture', 'stow', 'STOWING_ARM', 0.96, 1.00, duration_sec=1.0),
+            MissionStep('posture', 'stow', 'STOWING_ARM', 0.96, 1.00, duration_sec=0.9),
         )
 
     if canonical == 'GO_HOME':

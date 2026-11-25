@@ -92,12 +92,12 @@ zed2_inspection_node:
         poste_a:
           status_station_id: "zed2_a"
           optical_frame_id: "zed2_poste_a_optical_frame"
-          roi_norm: [0.10, 0.10, 0.90, 0.90]
+          roi_norm: [0.02, 0.02, 0.98, 0.98]
           camera_pose_world: [-10.65, -2.95, 1.75]
           fixture_world_pose: [-10.85, -2.95, 0.66]
           hfov_rad: 1.15
           nominal_orientation_deg: 0.0
-          proximity_radius_m: 0.60
+          proximity_radius_m: 0.65
         poste_b:
           status_station_id: "zed2_b"
           optical_frame_id: "zed2_poste_b_optical_frame"

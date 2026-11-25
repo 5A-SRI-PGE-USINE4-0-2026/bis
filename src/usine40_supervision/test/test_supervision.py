@@ -483,7 +483,7 @@ class TestWorkpieceTwinAndConfig:
         # Op1 done -> cyan/teal variant at poste_a_out handoff for TIAGo, then carried by TIAGo A->B
         twin.handle_command('MARK_OP1_DONE', 'P1', holder='poste_a_out')
         poses = twin.compute_gazebo_variant_poses()
-        assert poses['usine40_part_op1_ok'][:3] == (-10.45, -2.55, 0.66)
+        assert poses['usine40_part_op1_ok'][:3] == (-11.08, -2.98, 0.66)
         assert poses['usine40_part_raw'][2] == -5.0
 
         twin.update_tiago_pose(-12.80, -1.55, 0.0, 3.14159265)

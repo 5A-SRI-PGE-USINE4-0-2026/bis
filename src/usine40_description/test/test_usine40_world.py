@@ -213,24 +213,42 @@ def test_stock_expedition_and_no_interbloc_conveyor():
             f'Unexpected bridge/transfer entity in world: {entity_name}'
         )
 
-    # Ensure no static collidable obstacle blocks TIAGo's north corridor between Bloc A and Bloc B
-    # (X in [-16.00, -9.60], Y in [-2.05, -1.15]).
+    # Ensure no collidable box obstacle intersects TIAGo's north corridor spine
+    # (X in [-16.90, -8.80], Y in [-1.85, -1.25]) or central collaborative A-B bay
+    # (X in [-14.15, -11.45], Y in [-3.40, -1.55]).
+    clear_zones = (
+        ('north_corridor_spine', -16.90, -8.80, -1.85, -1.25),
+        ('central_collab_bay_ab', -14.15, -11.45, -3.40, -1.55),
+    )
     for model_name, model in models.items():
-        if not model.findall('.//collision'):
+        mpose = _parse_pose(model.findtext('pose', '0 0 0 0 0 0'))
+        if mpose[2] < -1.0:
             continue
-        bitmasks = [
-            el.text.strip()
-            for el in model.findall('.//collision/surface/contact/collide_bitmask')
-            if el.text
-        ]
-        if bitmasks and all(b == '0x0000' for b in bitmasks):
-            continue
-        mx, my, mz, *_ = _parse_pose(model.findtext('pose', '0 0 0 0 0 0'))
-        if mz < -1.0:
-            continue
-        assert not (-16.00 <= mx <= -9.60 and -2.05 <= my <= -1.15), (
-            f'Collidable model {model_name} at ({mx}, {my}) obstructs TIAGo A-B north corridor'
-        )
+        for col in model.findall('.//collision'):
+            bm = col.findtext('surface/contact/collide_bitmask', '').strip().lower()
+            if bm == '0x0000':
+                continue
+            box_size_txt = col.findtext('geometry/box/size', '').strip()
+            if not box_size_txt:
+                continue
+            cpose = _parse_pose(col.findtext('pose', '0 0 0 0 0 0'))
+            sx, sy, _sz = (float(v) for v in box_size_txt.split())
+            yaw = mpose[5] + cpose[5]
+            eff_sx = abs(sx * abs(round(1.0 if abs(yaw) < 0.5 else 0.0))) or sx
+            if abs(abs(yaw) - 1.5708) < 0.2:
+                eff_sx, eff_sy = sy, sx
+            else:
+                eff_sx, eff_sy = sx, sy
+            cx = mpose[0] + cpose[0]
+            cy = mpose[1] + cpose[1]
+            xmin, xmax = cx - 0.5 * eff_sx, cx + 0.5 * eff_sx
+            ymin, ymax = cy - 0.5 * eff_sy, cy + 0.5 * eff_sy
+            for zlabel, zxmin, zxmax, zymin, zymax in clear_zones:
+                overlaps = (xmin < zxmax and xmax > zxmin) and (ymin < zymax and ymax > zymin)
+                assert not overlaps, (
+                    f'Collision {model_name}/{col.get("name")} [{xmin:.2f}..{xmax:.2f}, '
+                    f'{ymin:.2f}..{ymax:.2f}] obstructs {zlabel}'
+                )
 
 
 def test_zed2_poste_a_and_b_rgbd_cameras():
@@ -311,6 +329,43 @@ def test_analytical_table_slabs_no_ghost_workpieces_human_operator_and_floor_mar
         )
         assert col.findtext('surface/contact/collide_bitmask', '').strip().lower() == '0xffff'
         assert float(col.findtext('surface/friction/ode/mu', '0')) >= 1.2
+
+    # Analytical carter safety walls & Room 315 perimeter walls (0xffff impenetrability)
+    expected_wall_models = {
+        'usine40_carter_gauche_walls': {
+            'cg_north_wall',
+            'cg_ne_wall',
+            'cg_mid_jog_wall',
+            'cg_east_wall',
+            'cg_se_wall',
+            'cg_south_wall',
+        },
+        'usine40_carter_droit_walls': {
+            'cd_north_wall',
+            'cd_nw_wall',
+            'cd_mid_jog_wall',
+            'cd_west_wall',
+            'cd_sw_wall',
+            'cd_south_wall',
+        },
+        'usine40_room315_perimeter_walls': {
+            'room315_west_wall',
+            'room315_north_wall',
+            'room315_south_wall',
+            'room315_east_south_wall',
+            'room315_east_north_wall',
+        },
+    }
+    for wmodel_name, expected_cols in expected_wall_models.items():
+        assert wmodel_name in models, f'Missing wall collision model {wmodel_name}'
+        wm = models[wmodel_name]
+        assert wm.findtext('static', default='').strip().lower() == 'true'
+        cols = {c.get('name'): c for c in wm.findall('.//collision')}
+        assert set(cols.keys()) == expected_cols
+        for cname, col in cols.items():
+            assert col.findtext('surface/contact/collide_bitmask', '').strip().lower() == '0xffff', (
+                f'{wmodel_name}/{cname} must have collide_bitmask=0xffff'
+            )
 
     # Human operator mannequin
     operator = models['usine40_human_operator']

@@ -42,7 +42,7 @@ def _build_ros_node_class():
     from rclpy.node import Node
     from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
-    from geometry_msgs.msg import PoseStamped
+    from geometry_msgs.msg import PoseStamped, Twist
     from mfja_rail_interfaces.msg import ShuttleState
     from sensor_msgs.msg import Image, JointState
     from std_msgs.msg import String
@@ -151,6 +151,20 @@ def _build_ros_node_class():
                 '/usine40/tiago/world_pose',
                 lambda msg: self._on_pose('tiago', msg),
                 10,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                Twist,
+                '/tiago1/cmd_vel',
+                lambda msg: self._state_store.update_tiago_cmd_vel(msg.linear.x, msg.angular.z),
+                sensor_qos,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                JointState,
+                '/tiago1/joint_states',
+                lambda msg: self._state_store.update_tiago_joints(list(msg.name), list(msg.position)),
+                sensor_qos,
                 callback_group=self._cb_group,
             )
             self.create_subscription(

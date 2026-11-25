@@ -42,11 +42,13 @@ stations:
       actuation_wait_sec: 0.45
     waypoints:
       home: [0.0, 0.0, 1.57, 0.0, -1.57, 0.0]
-      # North side of yaskawa_table_1 over poste_a_in / poste_a_out (-10.45, -2.55, z_surf=0.6324)
-      above_input: [-0.3375, 0.1934, 0.8012, 0.0, -0.6078, -1.2325]
-      grasp_input: [-0.3375, 0.5380, 0.6610, 0.0, -0.1230, -1.2325]
-      above_output: [-0.3375, 0.1934, 0.8012, 0.0, -0.6078, -1.2325]
-      on_output: [-0.3375, 0.5297, 0.6628, 0.0, -0.1331, -1.2325]
+      # West collaborative wing of yaskawa_table_1 over poste_a_in / poste_a_out (-11.08, -2.98, z_surf=0.6324)
+      # Note: above_input / grasp_input use joint_6_t = -1.2853 (+pi/2 wrist roll) to match TIAGo's -90 deg
+      # Stock (+pi/2) -> Poste A (0.0) placement yaw, restoring 0.0 deg workpiece yaw at fixture & poste_a_out.
+      above_input: [1.2861, 0.4130, 1.1664, 0.0, -0.7535, -1.2853]
+      grasp_input: [1.2861, 0.6408, 1.0622, 0.0, -0.4214, -1.2853]
+      above_output: [1.2861, 0.4130, 1.1664, 0.0, -0.7535, -2.8561]
+      on_output: [1.2861, 0.6354, 1.0635, 0.0, -0.4281, -2.8561]
       # West side of yaskawa_table_1 over poste_a_fixture (-10.84, -2.95, z_surf=0.6324)
       above_fixture: [1.0384, 0.1385, 0.7237, 0.0, -0.5852, -2.6084]
       on_fixture: [1.0384, 0.5189, 0.5702, 0.0, -0.0513, -2.6084]
@@ -240,13 +242,13 @@ stations:
       on_fixture_skew: [-1.8501, 0.7131, 0.5613, 0.0, 0.1518, 2.3745]
       grasp_fixture_skew: [-1.8501, 0.7226, 0.5607, 0.0, 0.1620, 2.3745]
       press_fixture: [-1.8501, 0.5084, 0.5916, 0.0, -0.0832, 1.8509]
-      # Swung west to (-15.60, -3.10, 1.25), fully outside ZED 2 Poste B overhead FOV
-      clear_camera: [1.4307, -0.1009, 1.2841, 0.0, -1.3857, 0.0]
-      # North side of yaskawa_table_2 over poste_b_in / poste_b_out (-15.05, -2.55, z_surf=0.6324)
-      above_input: [-0.6004, 0.3380, 0.7548, 0.0, -0.4168, 0.6012]
-      on_input: [-0.6004, 0.7094, 0.6666, 0.0, 0.0428, 0.6012]
-      above_output: [-0.6004, 0.3380, 0.7548, 0.0, -0.4168, 0.6012]
-      on_output: [-0.6004, 0.7011, 0.6671, 0.0, 0.0339, 0.6012]
+      # Swung south to (-14.965, -3.590, 1.652), >= 62 cm clear of carter_droit & outside ZED 2 Poste B FOV
+      clear_camera: [-3.0823, 0.1500, 1.8500, 0.0, -1.7000, -0.0585]
+      # East collaborative wing of yaskawa_table_2 over poste_b_in / poste_b_out (-14.54, -3.18, z_surf=0.6324)
+      above_input: [-2.1044, 0.5063, 1.1193, 0.0, -0.6130, 2.1052]
+      on_input: [-2.1044, 0.7557, 1.0543, 0.0, -0.2986, 2.1052]
+      above_output: [-2.1044, 0.5063, 1.1193, 0.0, -0.6130, 2.1052]
+      on_output: [-2.1044, 0.7500, 1.0547, 0.0, -0.3046, 2.1052]
     operations:
       HOME:
         - phase: open_gripper_home
@@ -262,7 +264,7 @@ stations:
           duration_sec: 1.5
         - phase: approach_tiago_input_handoff
           waypoint: above_input
-          duration_sec: 1.4
+          duration_sec: 2.0
         - phase: descend_tiago_input_handoff
           waypoint: on_input
           duration_sec: 0.9
@@ -300,7 +302,7 @@ stations:
           duration_sec: 1.5
         - phase: approach_tiago_input_handoff
           waypoint: above_input
-          duration_sec: 1.4
+          duration_sec: 2.0
         - phase: descend_tiago_input_handoff
           waypoint: on_input
           duration_sec: 0.9
@@ -436,7 +438,7 @@ stations:
           duration_sec: 0.9
         - phase: return_home
           waypoint: home
-          duration_sec: 1.6
+          duration_sec: 2.0
 
   staubli:
     robot_name: staubli1

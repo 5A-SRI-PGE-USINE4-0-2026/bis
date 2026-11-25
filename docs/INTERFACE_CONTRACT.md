@@ -12,21 +12,21 @@ All coordinates are in the Gazebo world frame (meters, radians).
 | **Zone de Stock (table)** | `(-9.00, -0.80, 0.0, 0.0)` | Table footprint `0.80 × 0.80 × 0.72 m`; raw part anchor `(-9.00, -0.80, 0.76)` |
 | **Zone d'Expédition (table)** | `(-16.60, -0.80, 0.0, 0.0)` | Table footprint `0.80 × 0.80 × 0.72 m`; finished part anchor `(-16.60, -0.80, 0.76)` |
 | **TIAGo Home / Standby** | `(-12.80, -1.20, 0.0, -1.5708)` | Central safe standby in north corridor |
-| **TIAGo Dock @ Stock** | `(-9.00, -1.55, 0.0, 1.5708)` | Facing Stock table |
-| **TIAGo Dock @ Poste A** | `(-10.45, -1.85, 0.0, -1.5708)` | Facing `yaskawa_table_1` (`Y = -2.39` front edge) for `poste_a_in` dropoff & `poste_a_out` pickup |
-| **TIAGo Corridor Center** | `(-12.80, -1.55, 0.0, 3.1416)` | Collision-free waypoint on TIAGo's exclusive Bloc A ↔ Bloc B transit path |
-| **TIAGo Dock @ Poste B** | `(-15.10, -1.85, 0.0, -1.5708)` | Facing `yaskawa_table_2` (`Y = -2.39` front edge) for `poste_b_in` dropoff & `poste_b_out` pickup |
-| **TIAGo Dock @ Expedition** | `(-16.60, -1.55, 0.0, 1.5708)` | Facing Expedition table |
+| **TIAGo Dock @ Stock** | `(-9.00, -1.60, 0.0, 1.5708)` | Facing Stock table (`handoff = (-9.00, -1.02, 0.72)`) |
+| **TIAGo Dock @ Poste A** | `(-11.66, -2.98, 0.0, 0.0000)` | Inside central collaborative bay facing East onto `yaskawa_table_1`'s open West wing (`>= 22.2 cm` 3D clearance from `carter_gauche`) |
+| **TIAGo Corridor / Bay Spine** | `(-12.80, -1.55)` & `(-12.80, -3.05)` | Collision-free North corridor & central collaborative bay spine (`X ∈ [-14.39, -11.10]`) |
+| **TIAGo Dock @ Poste B** | `(-13.96, -3.18, 0.0, 3.1416)` | Inside central collaborative bay facing West onto `yaskawa_table_2`'s open East wing (`>= 22.2 cm` 3D clearance from `carter_droit`) |
+| **TIAGo Dock @ Expedition** | `(-16.48 / -16.72, -1.60, 0.0, 1.5708)` | Side-by-side multi-part dropoff docks facing Expedition table |
 | **Poste A (`yaskawa_hc10dt_1`)** | `(-10.4366, -3.00, 0.62, 1.57)` | Op1: pick from `poste_a_in` → `poste_a_fixture` → stage at `poste_a_out` for TIAGo (or intra-Bloc-A `left:slot_1`) |
-| **Poste A Handoff (`poste_a_in` / `poste_a_out`)** | `(-10.45, -2.55, 0.66)` | Handoff point between TIAGo and HC10DT on `yaskawa_table_1` |
-| **Poste A Assembly Fixture (`poste_a_fixture`)** | `(-10.85, -2.95, 0.66)` | Op1 assembly & ZED 2 Poste A inspection zone |
+| **Poste A Handoff (`poste_a_in` / `poste_a_out`)** | `(-11.08, -2.98, 0.6324)` | Handoff point between TIAGo and HC10DT on `yaskawa_table_1` open West collaborative wing |
+| **Poste A Assembly Fixture (`poste_a_fixture`)** | `(-10.85, -2.95, 0.6324)` | Op1 assembly & ZED 2 Poste A inspection zone |
 | **Left Rail `slot_1` (`DZI1L`)** | `(-10.3201, -3.8648, 0.8393, 3.1404)` | Intra-Bloc-A Montrac slot for Poste A (`dist = 0.87 m` from HC10DT; physically isolated from Bloc B) |
 | **Left Rail `slot_3` (`DZI3L`)** | `(-10.6102, -5.5426, 0.8393, 0.0)` | Optional intra-Bloc-A KUKA KR6 station |
 | **Right Rail `slot_1` (`DZI1R`)** | `(-14.9498, -3.8561, 0.8393, 3.1398)` | Intra-Bloc-B Montrac rework slot for Poste B (`dist = 0.88 m` from HC10; physically isolated from Bloc A) |
 | **Right Rail `slot_3` (`DZI3R`)** | `(-15.2399, -5.5358, 0.8393, -0.0011)` | Intra-Bloc-B Montrac slot for Stäubli TX2 rework (`dist = 0.47 m` from `staubli1`) |
 | **Poste B (`yaskawa_hc10_1`)** | `(-15.1622, -3.00, 0.62, 1.57)` | Op2: pick from `poste_b_in` (TIAGo) → `poste_b_fixture` (QC) → `poste_b_out` (OK) or `right:slot_1` (NOK rework) |
-| **Poste B QC Fixture (`poste_b_fixture`)** | `(-14.75, -2.95, 0.66)` | Op2 conditioning & ZED 2 Poste B visual quality control zone |
-| **Poste B Handoff (`poste_b_in` / `poste_b_out`)** | `(-15.10, -2.55, 0.66)` | Handoff point between TIAGo and HC10 on `yaskawa_table_2` |
+| **Poste B QC Fixture (`poste_b_fixture`)** | `(-14.75, -2.95, 0.6324)` | Op2 conditioning & ZED 2 Poste B visual quality control zone |
+| **Poste B Handoff (`poste_b_in` / `poste_b_out`)** | `(-14.54, -3.18, 0.6324)` | Handoff point between TIAGo and HC10 on `yaskawa_table_2` open East collaborative wing |
 | **Rework Station (`staubli1`)** | `(-15.1622, -6.00, 1.00, 1.57)` | Precision rework for NOK parts routed to `right:slot_3`; fixture `(-14.85, -5.90, 1.04)` |
 | **ZED 2 Poste A (`zed2_poste_a`)** | `(-10.65, -2.95, 1.75, pitch=1.5708)` | RGB-D camera looking straight down at `yaskawa_table_1` (`poste_a_in` & `poste_a_fixture`) |
 | **ZED 2 Poste B (`zed2_poste_b`)** | `(-14.85, -2.95, 1.75, pitch=1.5708)` | RGB-D camera looking straight down at `yaskawa_table_2` (`poste_b_fixture` & `poste_b_out`) |

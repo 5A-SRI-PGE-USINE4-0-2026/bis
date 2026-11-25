@@ -671,7 +671,7 @@
       <pose>-10.6436 -2.97 0.6162 0 0 0</pose>
       <link name="yaskawa_table_1_slab_link">
         <collision name="yaskawa_table_1_slab_collision">
-          <geometry><box><size>1.20 1.20 0.0324</size></box></geometry>
+          <geometry><box><size>1.30 1.24 0.0324</size></box></geometry>
           <surface>
             <friction>
               <ode><mu>1.2</mu><mu2>1.2</mu2></ode>
@@ -691,7 +691,7 @@
       <pose>-14.9162 -2.97 0.6162 0 0 0</pose>
       <link name="yaskawa_table_2_slab_link">
         <collision name="yaskawa_table_2_slab_collision">
-          <geometry><box><size>1.20 1.20 0.0324</size></box></geometry>
+          <geometry><box><size>1.24 1.24 0.0324</size></box></geometry>
           <surface>
             <friction>
               <ode><mu>1.2</mu><mu2>1.2</mu2></ode>
@@ -721,6 +721,117 @@
               <ode><kp>500000</kp><kd>40</kd><max_vel>0.05</max_vel><min_depth>0.0005</min_depth></ode>
             </contact>
           </surface>
+        </collision>
+      </link>
+    </model>
+
+    <!-- (g2) Analytical DART Collision Walls for Bloc A / Bloc B Safety Carters & Room 315 Perimeter -->
+
+    <!-- Bloc A protective safety enclosure walls (room315_carter_gauche_1, Z = [0.000, 2.425] m) -->
+    <model name="usine40_carter_gauche_walls">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="carter_gauche_walls_link">
+        <collision name="cg_north_wall">
+          <pose>-10.4745 -2.3548 1.2125 0 0 0</pose>
+          <geometry><box><size>1.2450 0.0460 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cg_ne_wall">
+          <pose>-9.8750 -2.9553 1.2125 0 0 0</pose>
+          <geometry><box><size>0.0460 1.2450 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cg_mid_jog_wall">
+          <pose>-9.6030 -3.5555 1.2125 0 0 0</pose>
+          <geometry><box><size>0.5900 0.0460 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cg_east_wall">
+          <pose>-9.3412 -4.7282 1.2125 0 0 0</pose>
+          <geometry><box><size>0.0664 2.3900 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cg_se_wall">
+          <pose>-9.6576 -5.9005 1.2125 0 0 0</pose>
+          <geometry><box><size>0.6953 0.0460 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cg_south_wall">
+          <pose>-10.8351 -6.4546 1.2125 0 0 0</pose>
+          <geometry><box><size>1.7504 0.0463 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+      </link>
+    </model>
+
+    <!-- Bloc B protective safety enclosure walls (room315_carter_droit_1, Z = [0.000, 2.425] m) -->
+    <model name="usine40_carter_droit_walls">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="carter_droit_walls_link">
+        <collision name="cd_north_wall">
+          <pose>-15.0125 -2.3520 1.2125 0 0 0</pose>
+          <geometry><box><size>1.2450 0.0460 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cd_nw_wall">
+          <pose>-15.6130 -2.9515 1.2125 0 0 0</pose>
+          <geometry><box><size>0.0460 1.2450 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cd_mid_jog_wall">
+          <pose>-15.8860 -3.5513 1.2125 0 0 0</pose>
+          <geometry><box><size>0.5900 0.0460 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cd_west_wall">
+          <pose>-16.1502 -4.7236 1.2125 0 0 0</pose>
+          <geometry><box><size>0.0655 2.3900 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cd_sw_wall">
+          <pose>-15.8354 -5.8964 1.2125 0 0 0</pose>
+          <geometry><box><size>0.6951 0.0460 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="cd_south_wall">
+          <pose>-14.6581 -6.4524 1.2125 0 0 0</pose>
+          <geometry><box><size>1.7505 0.0463 2.4250</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+      </link>
+    </model>
+
+    <!-- Room 315 analytical perimeter walls (Z = [0.000, 3.350] m) -->
+    <model name="usine40_room315_perimeter_walls">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="room315_perimeter_walls_link">
+        <collision name="room315_west_wall">
+          <pose>-17.978 -2.730 1.675 0 0 0</pose>
+          <geometry><box><size>0.115 10.580 3.350</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="room315_north_wall">
+          <pose>-12.720 2.508 1.675 0 0 0</pose>
+          <geometry><box><size>10.635 0.118 3.350</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="room315_south_wall">
+          <pose>-12.712 -7.717 1.675 0 0 0</pose>
+          <geometry><box><size>10.635 0.608 3.350</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="room315_east_south_wall">
+          <pose>-7.460 -4.600 1.675 0 0 0</pose>
+          <geometry><box><size>0.130 6.820 3.350</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
+        </collision>
+        <collision name="room315_east_north_wall">
+          <pose>-7.463 1.135 1.675 0 0 0</pose>
+          <geometry><box><size>0.130 2.850 3.350</size></box></geometry>
+          <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
         </collision>
       </link>
     </model>
@@ -935,47 +1046,47 @@
           <material><ambient>0.98 0.52 0.04 1</ambient><diffuse>0.98 0.52 0.04 1</diffuse></material>
         </visual>
 
-        <!-- Poste A handoff box around TIAGo Dock @ Poste A (-10.45, -1.85) -->
+        <!-- Poste A central-bay handoff box around TIAGo Dock @ Poste A (-11.66, -2.98) -->
         <visual name="poste_a_handoff_north">
-          <pose>-10.45 -1.45 0.004 0 0 0</pose>
-          <geometry><plane><normal>0 0 1</normal><size>1.10 0.045</size></plane></geometry>
+          <pose>-11.66 -2.56 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.90 0.045</size></plane></geometry>
           <material><ambient>0.08 0.72 0.85 1</ambient><diffuse>0.08 0.72 0.85 1</diffuse></material>
         </visual>
         <visual name="poste_a_handoff_south">
-          <pose>-10.45 -2.25 0.004 0 0 0</pose>
-          <geometry><plane><normal>0 0 1</normal><size>1.10 0.045</size></plane></geometry>
+          <pose>-11.66 -3.40 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.90 0.045</size></plane></geometry>
           <material><ambient>0.08 0.72 0.85 1</ambient><diffuse>0.08 0.72 0.85 1</diffuse></material>
         </visual>
         <visual name="poste_a_handoff_west">
-          <pose>-11.00 -1.85 0.004 0 0 0</pose>
-          <geometry><plane><normal>0 0 1</normal><size>0.045 0.845</size></plane></geometry>
+          <pose>-12.11 -2.98 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 0.885</size></plane></geometry>
           <material><ambient>0.08 0.72 0.85 1</ambient><diffuse>0.08 0.72 0.85 1</diffuse></material>
         </visual>
         <visual name="poste_a_handoff_east">
-          <pose>-9.90 -1.85 0.004 0 0 0</pose>
-          <geometry><plane><normal>0 0 1</normal><size>0.045 0.845</size></plane></geometry>
+          <pose>-11.21 -2.98 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 0.885</size></plane></geometry>
           <material><ambient>0.08 0.72 0.85 1</ambient><diffuse>0.08 0.72 0.85 1</diffuse></material>
         </visual>
 
-        <!-- Poste B handoff box around TIAGo Dock @ Poste B (-15.10, -1.85) -->
+        <!-- Poste B central-bay handoff box around TIAGo Dock @ Poste B (-13.96, -3.18) -->
         <visual name="poste_b_handoff_north">
-          <pose>-15.10 -1.45 0.004 0 0 0</pose>
-          <geometry><plane><normal>0 0 1</normal><size>1.10 0.045</size></plane></geometry>
+          <pose>-13.96 -2.76 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.90 0.045</size></plane></geometry>
           <material><ambient>0.10 0.78 0.52 1</ambient><diffuse>0.10 0.78 0.52 1</diffuse></material>
         </visual>
         <visual name="poste_b_handoff_south">
-          <pose>-15.10 -2.25 0.004 0 0 0</pose>
-          <geometry><plane><normal>0 0 1</normal><size>1.10 0.045</size></plane></geometry>
+          <pose>-13.96 -3.60 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.90 0.045</size></plane></geometry>
           <material><ambient>0.10 0.78 0.52 1</ambient><diffuse>0.10 0.78 0.52 1</diffuse></material>
         </visual>
         <visual name="poste_b_handoff_west">
-          <pose>-15.65 -1.85 0.004 0 0 0</pose>
-          <geometry><plane><normal>0 0 1</normal><size>0.045 0.845</size></plane></geometry>
+          <pose>-14.41 -3.18 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 0.885</size></plane></geometry>
           <material><ambient>0.10 0.78 0.52 1</ambient><diffuse>0.10 0.78 0.52 1</diffuse></material>
         </visual>
         <visual name="poste_b_handoff_east">
-          <pose>-14.55 -1.85 0.004 0 0 0</pose>
-          <geometry><plane><normal>0 0 1</normal><size>0.045 0.845</size></plane></geometry>
+          <pose>-13.51 -3.18 0.004 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>0.045 0.885</size></plane></geometry>
           <material><ambient>0.10 0.78 0.52 1</ambient><diffuse>0.10 0.78 0.52 1</diffuse></material>
         </visual>
 

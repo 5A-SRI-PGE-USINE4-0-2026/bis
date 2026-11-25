@@ -27,7 +27,7 @@ try:
     from rclpy.executors import MultiThreadedExecutor
     from rclpy.node import Node
     from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
-    from geometry_msgs.msg import PoseStamped
+    from geometry_msgs.msg import PoseStamped, Twist
     from sensor_msgs.msg import JointState
     from std_msgs.msg import String as RosString
     from std_srvs.srv import SetBool, Trigger
@@ -35,6 +35,13 @@ try:
     HAS_RCLPY = True
 except ImportError:
     HAS_RCLPY = False
+
+try:
+    from nav_msgs.msg import Odometry
+
+    HAS_NAV_MSGS = True
+except ImportError:
+    HAS_NAV_MSGS = False
 
 try:
     from usine40_interfaces.msg import (
@@ -533,6 +540,34 @@ if HAS_RCLPY:
                 10,
                 callback_group=self._cb_group,
             )
+            self.create_subscription(
+                Twist,
+                u.get("tiago_cmd_vel", "/tiago1/cmd_vel"),
+                lambda msg: self.supervisor.ingest_sim_tiago_cmd_vel(
+                    msg.linear.x, msg.angular.z
+                ),
+                sensor_qos,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                JointState,
+                u.get("tiago_joint_states", "/tiago1/joint_states"),
+                lambda msg: self.supervisor.ingest_sim_tiago_joints(
+                    list(msg.name), list(msg.position)
+                ),
+                sensor_qos,
+                callback_group=self._cb_group,
+            )
+            if HAS_NAV_MSGS:
+                self.create_subscription(
+                    Odometry,
+                    u.get("tiago_odom", "/tiago1/odom"),
+                    lambda msg: self.supervisor.ingest_sim_tiago_odom(
+                        msg.twist.twist.linear.x, msg.twist.twist.angular.z
+                    ),
+                    sensor_qos,
+                    callback_group=self._cb_group,
+                )
             self.create_subscription(
                 PoseStamped,
                 u.get("human_pose", "/usine40/safety/human_pose"),

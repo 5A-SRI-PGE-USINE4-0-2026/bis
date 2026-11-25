@@ -712,10 +712,6 @@ def main() -> int:
     spin_thread = threading.Thread(target=executor.spin, daemon=True)
     spin_thread.start()
 
-    print('[REC] Spawning Gazebo 3D overview camera...', flush=True)
-    ok_spawn = node.spawn_overview_camera()
-    print(f'[REC] Overview camera spawn={ok_spawn}', flush=True)
-
     bridge_env = os.environ.copy()
     bridge_env['GZ_PARTITION'] = args.gz_partition
     bridge_proc = subprocess.Popen(
@@ -736,16 +732,31 @@ def main() -> int:
         stderr=subprocess.DEVNULL,
     )
 
+    # Wait briefly for pre-embedded world overview_camera first; spawn dynamically only if absent
+    t_pre = time.monotonic()
+    while node.overview_bgr is None and time.monotonic() - t_pre < 4.0:
+        time.sleep(0.20)
+    if node.overview_bgr is None or float(node.overview_bgr.std()) < 12.0:
+        print('[REC] Spawning Gazebo 3D overview camera...', flush=True)
+        ok_spawn = node.spawn_overview_camera()
+        print(f'[REC] Overview camera spawn={ok_spawn}', flush=True)
+    else:
+        print('[REC] Using embedded Gazebo 3D overview camera stream!', flush=True)
+
     print('[REC] Waiting for live Gazebo 3D overview & ZED 2 camera streams...', flush=True)
     t_wait = time.monotonic()
+    last_respawn = time.monotonic()
     while (
         node.overview_bgr is None
         or float(node.overview_bgr.std()) < 12.0
         or node.zed_a_bgr is None
         or node.zed_b_bgr is None
     ) and time.monotonic() - t_wait < 25.0:
-        if node.overview_bgr is not None and float(node.overview_bgr.std()) < 12.0:
+        if (
+            node.overview_bgr is None or float(node.overview_bgr.std()) < 12.0
+        ) and time.monotonic() - last_respawn > 6.0:
             node.spawn_overview_camera()
+            last_respawn = time.monotonic()
         time.sleep(0.25)
     ov_std = float(node.overview_bgr.std()) if node.overview_bgr is not None else 0.0
     print(

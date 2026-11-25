@@ -221,7 +221,7 @@ class TestStationTrajectoriesYaml:
         # Poste A (yaskawa_hc10dt_1): tool_z = 0.170 + 0.1515 = 0.3215
         base_a = (-10.4366, -3.00, 0.62, 1.57)
         pa_in = _fk_yaskawa_tcp(base_a, stations['poste_a'].waypoints['grasp_input'], 0.3215)
-        assert math.hypot(pa_in[0] - (-10.45), pa_in[1] - (-2.55)) < 0.03
+        assert math.hypot(pa_in[0] - (-11.08), pa_in[1] - (-2.98)) < 0.03
         pa_fix = _fk_yaskawa_tcp(base_a, stations['poste_a'].waypoints['on_fixture'], 0.3215)
         assert math.hypot(pa_fix[0] - (-10.85), pa_fix[1] - (-2.95)) < 0.03
         pa_sh = _fk_yaskawa_tcp(base_a, stations['poste_a'].waypoints['on_shuttle'], 0.3215)
@@ -234,10 +234,11 @@ class TestStationTrajectoriesYaml:
         pb_fix = _fk_yaskawa_tcp(base_b, stations['poste_b'].waypoints['on_fixture'], 0.2482)
         assert math.hypot(pb_fix[0] - (-14.75), pb_fix[1] - (-2.95)) < 0.03
         pb_out = _fk_yaskawa_tcp(base_b, stations['poste_b'].waypoints['on_output'], 0.2482)
-        assert math.hypot(pb_out[0] - (-15.05), pb_out[1] - (-2.55)) < 0.03
-        # clear_camera must be well west of ZED 2 Poste B (-14.85, -2.95)
+        assert math.hypot(pb_out[0] - (-14.54), pb_out[1] - (-3.18)) < 0.03
+        # clear_camera must stay clear of ZED 2 Poste B (-14.85, -2.95) AND carter_droit west wall (X=-15.59)
         pb_clr = _fk_yaskawa_tcp(base_b, stations['poste_b'].waypoints['clear_camera'], 0.2482)
         assert math.hypot(pb_clr[0] - (-14.85), pb_clr[1] - (-2.95)) > 0.60
+        assert pb_clr[0] > -15.40
 
         # Staubli (staubli1)
         base_s = (-15.1622, -6.00, 1.00, 1.57)

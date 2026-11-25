@@ -266,20 +266,60 @@ class TestMfjaSupervisorAndTopology(unittest.TestCase):
         self.assertEqual([s["status"] for s in snap_done["steps"]], ["done", "done", "done", "done"])
 
     def test_tiago_parked_poses_persist_without_snap_to_center(self) -> None:
-        for wx, wy, expected_p in (
-            (-9.00, -1.60, 0.05),   # Stock
-            (-10.45, -1.97, 0.25),  # Poste A parked
-            (-15.05, -1.97, 0.75),  # Poste B parked
-            (-16.48, -1.60, 0.95),  # Expedition P01
-            (-16.72, -1.60, 0.95),  # Expedition P02
+        for wx, wy, yaw, expected_p in (
+            (-9.00, -1.60, 1.5708, 0.05),   # Stock
+            (-11.66, -2.98, 0.0, 0.25),     # Poste A central-bay dock (facing East)
+            (-12.80, -3.05, -1.5708, 0.50), # bay_center
+            (-13.96, -3.18, 3.1416, 0.75),  # Poste B central-bay dock (facing West)
+            (-16.48, -1.60, 1.5708, 0.95),  # Expedition P01
+            (-16.72, -1.60, 1.5708, 0.95),  # Expedition P02
         ):
-            self.sup.ingest_sim_tiago_pose(wx, wy, 0.0, -1.5708)
+            self.sup.ingest_sim_tiago_pose(wx, wy, 0.0, yaw)
             for _ in range(10):
                 self.sup.tick(0.05)
             snap = self.sup.to_cell_snapshot()
             self.assertAlmostEqual(snap["tiago"]["corridorProgress"], expected_p, places=2)
             self.assertAlmostEqual(snap["liveSim"]["tiagoWorldPose"]["x"], wx, places=2)
             self.assertAlmostEqual(snap["liveSim"]["tiagoWorldPose"]["y"], wy, places=2)
+            self.assertAlmostEqual(snap["tiago"]["headingRad"], yaw, places=3)
+
+        # Verify PAL TIAGo closed-loop ROS 2 cmd_vel + 10-DOF joint_states + real trajectory topics
+        self.sup.ingest_sim_tiago_cmd_vel(0.62, -0.35)
+        self.sup.ingest_sim_tiago_joints(
+            [
+                "torso_lift_joint",
+                "arm_1_joint",
+                "arm_2_joint",
+                "arm_3_joint",
+                "arm_4_joint",
+                "arm_5_joint",
+                "arm_6_joint",
+                "arm_7_joint",
+                "gripper_left_finger_joint",
+                "gripper_right_finger_joint",
+            ],
+            [0.0685, 0.7696, 0.9281, -1.3213, 1.7841, 0.9125, -1.2513, -0.8711, 0.032, 0.032],
+        )
+        snap_pal = self.sup.to_cell_snapshot()
+        self.assertIn("PAL", snap_pal["tiago"]["model"])
+        self.assertAlmostEqual(snap_pal["tiago"]["cmdVel"]["linearX"], 0.62, places=2)
+        self.assertAlmostEqual(snap_pal["tiago"]["cmdVel"]["angularZ"], -0.35, places=2)
+        self.assertAlmostEqual(snap_pal["tiago"]["torsoLiftM"], 0.069, places=3)
+        self.assertEqual(len(snap_pal["tiago"]["armJointsDeg"]), 7)
+        self.assertAlmostEqual(snap_pal["tiago"]["gripperOpeningM"], 0.064, places=3)
+
+        topic_names = {t["topic"] for t in snap_pal["rosTopics"]}
+        for required_topic in (
+            "/tiago1/cmd_vel",
+            "/tiago1/odom",
+            "/tiago1/joint_trajectory",
+            "/tiago1/joint_states",
+            "/tiago1/gripper/position_command",
+            "/yaskawa_hc10dt_1/joint_trajectory",
+            "/yaskawa_hc10_1/joint_trajectory",
+            "/staubli1/joint_trajectory",
+        ):
+            self.assertIn(required_topic, topic_names)
 
         # Multi-workpiece DART physics poses (shipped P01 + skewed P02 at +30 deg on Poste B)
         self.sup.ingest_sim_workpieces_json(

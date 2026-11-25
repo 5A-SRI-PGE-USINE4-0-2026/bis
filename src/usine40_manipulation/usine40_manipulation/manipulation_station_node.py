@@ -71,6 +71,7 @@ class StationRuntime:
     detail: str = 'Ready'
     latest_positions: tuple[float, ...] | None = None
     last_commanded_positions: tuple[float, ...] | None = None
+    last_tracking_error_rad: float = 0.0
     active_motion: bool = False
 
 
@@ -90,6 +91,9 @@ class ManipulationStationNode(Node):
         self.declare_parameter('safety_authorize_timeout_sec', 3.0)
         self.declare_parameter('workpiece_service_timeout_sec', 2.0)
         self.declare_parameter('joint_state_timeout_sec', 2.0)
+        self.declare_parameter('joint_convergence_tol_rad', 0.025)
+        self.declare_parameter('joint_settle_timeout_sec', 1.20)
+        self.declare_parameter('strict_joint_convergence', False)
         self.declare_parameter('status_publish_rate_hz', 2.0)
         self.declare_parameter('gripper_publish_repeats', 3)
         self.declare_parameter('safety_authorize_service', '/usine40/safety/authorize')
@@ -119,6 +123,15 @@ class ManipulationStationNode(Node):
         )
         self._joint_state_timeout = float(
             self.get_parameter('joint_state_timeout_sec').value
+        )
+        self._joint_convergence_tol = max(
+            1e-4, float(self.get_parameter('joint_convergence_tol_rad').value)
+        )
+        self._joint_settle_timeout = max(
+            0.05, float(self.get_parameter('joint_settle_timeout_sec').value)
+        )
+        self._strict_joint_convergence = bool(
+            self.get_parameter('strict_joint_convergence').value
         )
         self._gripper_repeats = max(
             1, int(self.get_parameter('gripper_publish_repeats').value)
@@ -606,17 +619,36 @@ class ManipulationStationNode(Node):
             self._command_hold_position(runtime)
             return False, wait_msg
 
-        # Closed-loop DART PID joint convergence settle before gripper open/close
+        # Closed-loop ROS 2 /<robot>/joint_states PID convergence check before next step / gripper actuation
         if runtime.latest_positions is not None:
-            settle_deadline = self._now_sec() + 0.45
+            settle_deadline = self._now_sec() + self._joint_settle_timeout
+            max_err = max(
+                abs(a - b) for a, b in zip(runtime.latest_positions, q_target, strict=True)
+            )
             while self._now_sec() < settle_deadline:
                 if self._is_estop_active():
                     self._command_hold_position(runtime)
                     return False, 'Aborted: E-Stop active'
+                if goal_handle is not None and goal_handle.is_cancel_requested:
+                    self._command_hold_position(runtime)
+                    return False, 'Canceled by client request'
                 cur_q = runtime.latest_positions
-                if cur_q is None or max(abs(a - b) for a, b in zip(cur_q, q_target)) < 0.022:
+                if cur_q is None:
+                    break
+                max_err = max(abs(a - b) for a, b in zip(cur_q, q_target, strict=True))
+                if max_err <= self._joint_convergence_tol:
                     break
                 time.sleep(0.015)
+            runtime.last_tracking_error_rad = float(max_err)
+            if max_err > self._joint_convergence_tol:
+                warn_msg = (
+                    f'Joint convergence residual on /{runtime.config.robot_name}/joint_states: '
+                    f'max|q_actual - q_cmd|={max_err:.4f} rad > tol={self._joint_convergence_tol:.4f} rad'
+                )
+                if self._strict_joint_convergence:
+                    self._command_hold_position(runtime)
+                    return False, warn_msg
+                self.get_logger().warning(warn_msg)
         return True, ''
 
     # ------------------------------------------------------------------

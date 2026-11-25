@@ -54,16 +54,25 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
-def world_x_to_corridor_progress(wx: float) -> float:
-    """Projette l'abscisse monde Gazebo Salle 315 [-9.0 .. -16.72] vers [0.05 .. 0.95].
+def world_x_to_corridor_progress(wx: float, wy: float | None = None) -> float:
+    """Projette la pose monde Gazebo Salle 315 vers la progression normalisée [0.05 .. 0.95].
 
-    Ancres physiques DART :
-      Stock (-9.00) -> 0.05
-      Poste A / Bloc A (-10.45) -> 0.25
-      Centre couloir (-12.80) -> 0.50
-      Poste B / Bloc B (-15.05) -> 0.75
-      Expédition (-16.48 .. -16.72) -> 0.95
+    Ancres physiques DART (couloir nord + baie centrale collaborative sans collision carter) :
+      Stock (-9.00, -1.60) -> 0.05
+      Baie centrale Poste A (-11.66, -2.98) / Couloir Est (-10.45) -> 0.25
+      Centre couloir / baie centrale (-12.80, -1.55 / -3.05) -> 0.50
+      Baie centrale Poste B (-13.96, -3.18) / Couloir Ouest (-15.05) -> 0.75
+      Expédition (-16.48 .. -16.72, -1.60) -> 0.95
     """
+    if wy is not None and wy <= -2.25:
+        if wx >= -11.66:
+            return 0.25
+        if wx >= -12.80:
+            return round(_lerp(0.25, 0.50, (-11.66 - wx) / 1.14), 4)
+        if wx >= -13.96:
+            return round(_lerp(0.50, 0.75, (-12.80 - wx) / 1.16), 4)
+        return 0.75
+
     if wx >= -9.00:
         return 0.05
     if wx >= -10.45:
@@ -198,6 +207,10 @@ class CellSupervisor:
         self.sim_active_workpiece: dict[str, Any] = {}
         self.sim_workpieces: list[dict[str, Any]] = []
         self.sim_tiago_world_pose: dict[str, float] = {"x": -12.80, "y": -1.20, "z": 0.0, "yaw": -1.5708}
+        self.sim_tiago_cmd_vel: dict[str, float] = {"linearX": 0.0, "angularZ": 0.0}
+        self.sim_tiago_torso_lift_m: float = 0.34
+        self.sim_tiago_arm_joints_deg: list[float] = [44.1, 60.7, -75.7, 132.9, 52.3, -71.7, -49.9]
+        self.sim_tiago_gripper_m: float = 0.064
         self.sim_human_world_pose: dict[str, float] = {"x": -12.80, "y": 2.00, "z": 0.0, "yaw": -1.5708}
         self.sim_inspections: dict[str, dict[str, Any]] = {}
         self.sim_shuttles: dict[str, dict[str, Any]] = {}
@@ -521,13 +534,60 @@ class CellSupervisor:
     def ingest_sim_tiago_pose(self, x: float, y: float, z: float, yaw: float) -> None:
         with self._lock:
             self._mark_sim_rx()
+            wx = _safe_float(x, -12.80)
+            wy = _safe_float(y, -1.55)
             self.sim_tiago_world_pose = {
-                "x": round(_safe_float(x), 3),
-                "y": round(_safe_float(y), 3),
+                "x": round(wx, 3),
+                "y": round(wy, 3),
                 "z": round(_safe_float(z), 3),
                 "yaw": round(_safe_float(yaw), 4),
             }
-            self.tiago_progress = world_x_to_corridor_progress(_safe_float(x, -12.80))
+            self.tiago_progress = world_x_to_corridor_progress(wx, wy)
+
+    def ingest_sim_tiago_cmd_vel(self, linear_x: float, angular_z: float) -> None:
+        with self._lock:
+            self._mark_sim_rx()
+            self.sim_tiago_cmd_vel = {
+                "linearX": round(_safe_float(linear_x), 3),
+                "angularZ": round(_safe_float(angular_z), 3),
+            }
+
+    def ingest_sim_tiago_odom(self, linear_x: float, angular_z: float) -> None:
+        with self._lock:
+            self._mark_sim_rx()
+            if abs(self.sim_tiago_cmd_vel.get("linearX", 0.0)) < 1e-4 and abs(
+                self.sim_tiago_cmd_vel.get("angularZ", 0.0)
+            ) < 1e-4:
+                self.sim_tiago_cmd_vel = {
+                    "linearX": round(_safe_float(linear_x), 3),
+                    "angularZ": round(_safe_float(angular_z), 3),
+                }
+
+    def ingest_sim_tiago_joints(self, names: list[str], positions_rad: list[float]) -> None:
+        if not positions_rad:
+            return
+        with self._lock:
+            self._mark_sim_rx()
+            if names and len(names) == len(positions_rad):
+                by_name = {str(n): _safe_float(v) for n, v in zip(names, positions_rad)}
+                if "torso_lift_joint" in by_name:
+                    self.sim_tiago_torso_lift_m = round(max(0.0, min(0.35, by_name["torso_lift_joint"])), 4)
+                arm_vals = [by_name.get(f"arm_{idx}_joint") for idx in range(1, 8)]
+                if any(v is not None for v in arm_vals):
+                    self.sim_tiago_arm_joints_deg = [
+                        round(math.degrees(v), 1) if v is not None else self.sim_tiago_arm_joints_deg[i]
+                        for i, v in enumerate(arm_vals)
+                    ]
+                lf = by_name.get("gripper_left_finger_joint")
+                rf = by_name.get("gripper_right_finger_joint")
+                if lf is not None or rf is not None:
+                    opening = (lf if lf is not None else 0.0) + (rf if rf is not None else (lf or 0.0))
+                    self.sim_tiago_gripper_m = round(max(0.0, opening), 4)
+            elif len(positions_rad) >= 8:
+                self.sim_tiago_torso_lift_m = round(max(0.0, min(0.35, _safe_float(positions_rad[0]))), 4)
+                self.sim_tiago_arm_joints_deg = [
+                    round(math.degrees(_safe_float(v)), 1) for v in positions_rad[1:8]
+                ]
 
     def ingest_sim_human_pose(self, x: float, y: float, z: float, yaw: float) -> None:
         with self._lock:
@@ -1606,8 +1666,9 @@ class CellSupervisor:
                     "carryingPart": self.part_location == "yaskawa_a",
                     "poseTarget": self.yaskawa_a_pose,
                     "jointsDeg": self.yaskawa_a_joints,
-                    "controllerLayer": "ExecuteManipulation / joint_trajectory_controller",
+                    "controllerLayer": "JointTrajectory /yaskawa_hc10dt_1/joint_trajectory",
                     "hardwareInterface": hw_label_yaskawa,
+                    "commandTopic": self.usine40_topics.get("yaskawa_a_traj", "/yaskawa_hc10dt_1/joint_trajectory"),
                     "rosTopic": self.usine40_topics.get("yaskawa_a_joints", "/yaskawa_hc10dt_1/joint_states"),
                 },
                 "yaskawaB": {
@@ -1621,8 +1682,9 @@ class CellSupervisor:
                     "carryingPart": self.part_location == "yaskawa_b",
                     "poseTarget": self.yaskawa_b_pose,
                     "jointsDeg": self.yaskawa_b_joints,
-                    "controllerLayer": "ExecuteManipulation / joint_trajectory_controller",
+                    "controllerLayer": "JointTrajectory /yaskawa_hc10_1/joint_trajectory",
                     "hardwareInterface": hw_label_yaskawa,
+                    "commandTopic": self.usine40_topics.get("yaskawa_b_traj", "/yaskawa_hc10_1/joint_trajectory"),
                     "rosTopic": self.usine40_topics.get("yaskawa_b_joints", "/yaskawa_hc10_1/joint_states"),
                 },
                 "montracA": {
@@ -1661,15 +1723,30 @@ class CellSupervisor:
                 },
                 "tiago": {
                     "id": "tiago",
-                    "name": "TIAGo (Lien A↔B)",
+                    "name": "PAL TIAGo (Lien A↔B)",
+                    "model": "PAL Robotics TIAGo (7-DOF + Parallel Gripper)",
                     "status": tiago_status,
                     "actionLabel": self.tiago_action,
                     "corridorProgress": round(self.tiago_progress, 4),
                     "carryingPart": self.part_location == "tiago",
                     "batteryPct": 92,
-                    "navStack": "TiagoTransport / Couloir Nord ISO 15066",
-                    "hardwareInterface": "gz_ros2_control (TIAGo)" if self.gz_sim else "ROS 2 TIAGo",
-                    "rosTopic": self.usine40_topics.get("tiago_world_pose", "/usine40/tiago/world_pose"),
+                    "headingRad": round(_safe_float(self.sim_tiago_world_pose.get("yaw", -1.5708)), 4),
+                    "cmdVel": dict(self.sim_tiago_cmd_vel),
+                    "torsoLiftM": round(self.sim_tiago_torso_lift_m, 3),
+                    "armJointsDeg": list(self.sim_tiago_arm_joints_deg),
+                    "gripperOpeningM": round(self.sim_tiago_gripper_m, 4),
+                    "navStack": "DiffDrive /tiago1/cmd_vel + Baie Centrale ISO 15066",
+                    "hardwareInterface": "gz_sim DiffDrive + JointTrajectoryController (PAL TIAGo)"
+                    if self.gz_sim
+                    else "ROS 2 PAL TIAGo",
+                    "rosTopic": "/tiago1/cmd_vel · /tiago1/joint_trajectory · /tiago1/joint_states",
+                    "controlTopics": [
+                        self.usine40_topics.get("tiago_cmd_vel", "/tiago1/cmd_vel"),
+                        self.usine40_topics.get("tiago_odom", "/tiago1/odom"),
+                        self.usine40_topics.get("tiago_joint_trajectory", "/tiago1/joint_trajectory"),
+                        self.usine40_topics.get("tiago_joint_states", "/tiago1/joint_states"),
+                        self.usine40_topics.get("tiago_gripper_cmd", "/tiago1/gripper/position_command"),
+                    ],
                 },
                 "kukaA": {
                     "id": "kuka_a",
@@ -1690,7 +1767,7 @@ class CellSupervisor:
                         self.sim_stations.get("staubli", {}).get("current_action")
                         or "Cellule de reprise qualité Bloc B"
                     ),
-                    "rosTopic": "/usine40/manipulation/staubli/execute",
+                    "rosTopic": "/staubli1/joint_trajectory · /staubli1/joint_states",
                 },
                 "cameraA": {
                     "id": "camera_a",
@@ -1751,6 +1828,9 @@ class CellSupervisor:
                     "humanDistanceM": round(_safe_float(self.sim_safety.get("human_distance_m", 99.0), 99.0), 2),
                     "tiagoSpeedScale": round(_safe_float(self.sim_safety.get("tiago_speed_scale", 1.0), 1.0), 2),
                     "tiagoWorldPose": dict(self.sim_tiago_world_pose),
+                    "tiagoCmdVel": dict(self.sim_tiago_cmd_vel),
+                    "tiagoTorsoLiftM": round(self.sim_tiago_torso_lift_m, 3),
+                    "tiagoGripperM": round(self.sim_tiago_gripper_m, 4),
                     "humanWorldPose": dict(self.sim_human_world_pose),
                     "activeWorkpiece": dict(self.sim_active_workpiece),
                     "workpieces": [dict(w) for w in self.sim_workpieces],
@@ -1781,23 +1861,72 @@ class CellSupervisor:
                         "active": True,
                     },
                     {
-                        "topic": self.usine40_topics.get("tiago_world_pose", "/usine40/tiago/world_pose"),
-                        "messageType": "geometry_msgs/msg/PoseStamped",
-                        "nodeOwner": "tiago_logistics_node (Lien A↔B)",
+                        "topic": self.usine40_topics.get("tiago_cmd_vel", "/tiago1/cmd_vel"),
+                        "messageType": "geometry_msgs/msg/Twist",
+                        "nodeOwner": "tiago_logistics_node -> DiffDrive PAL TIAGo",
+                        "hz": 25.0 if not is_fault else 0.0,
+                        "active": not is_fault,
+                    },
+                    {
+                        "topic": self.usine40_topics.get("tiago_odom", "/tiago1/odom"),
+                        "messageType": "nav_msgs/msg/Odometry",
+                        "nodeOwner": "gz_sim DiffDrive (PAL TIAGo)",
+                        "hz": 25.0 if not is_fault else 0.0,
+                        "active": not is_fault,
+                    },
+                    {
+                        "topic": self.usine40_topics.get("tiago_joint_trajectory", "/tiago1/joint_trajectory"),
+                        "messageType": "trajectory_msgs/msg/JointTrajectory",
+                        "nodeOwner": "tiago_logistics_node (Torso + 7-DOF Arm)",
                         "hz": 10.0 if not is_fault else 0.0,
+                        "active": not is_fault,
+                    },
+                    {
+                        "topic": self.usine40_topics.get("tiago_joint_states", "/tiago1/joint_states"),
+                        "messageType": "sensor_msgs/msg/JointState",
+                        "nodeOwner": "gz_sim JointStatePublisher (PAL TIAGo)",
+                        "hz": 20.0 if not is_fault else 0.0,
+                        "active": not is_fault,
+                    },
+                    {
+                        "topic": self.usine40_topics.get("tiago_gripper_cmd", "/tiago1/gripper/position_command"),
+                        "messageType": "std_msgs/msg/Float64",
+                        "nodeOwner": "tiago_logistics_node (Parallel Gripper)",
+                        "hz": 5.0 if not is_fault else 0.0,
+                        "active": not is_fault,
+                    },
+                    {
+                        "topic": self.usine40_topics.get("yaskawa_a_traj", "/yaskawa_hc10dt_1/joint_trajectory"),
+                        "messageType": "trajectory_msgs/msg/JointTrajectory",
+                        "nodeOwner": "manipulation_station (Poste A HC10DT)",
+                        "hz": 0.0 if is_fault else 10.0,
                         "active": not is_fault,
                     },
                     {
                         "topic": self.usine40_topics.get("yaskawa_a_joints", "/yaskawa_hc10dt_1/joint_states"),
                         "messageType": "sensor_msgs/msg/JointState",
-                        "nodeOwner": "manipulation_station (Poste A)",
+                        "nodeOwner": "gz_sim JointStatePublisher (HC10DT)",
+                        "hz": 0.0 if is_fault else 20.0,
+                        "active": not is_fault,
+                    },
+                    {
+                        "topic": self.usine40_topics.get("yaskawa_b_traj", "/yaskawa_hc10_1/joint_trajectory"),
+                        "messageType": "trajectory_msgs/msg/JointTrajectory",
+                        "nodeOwner": "manipulation_station (Poste B HC10)",
                         "hz": 0.0 if is_fault else 10.0,
                         "active": not is_fault,
                     },
                     {
                         "topic": self.usine40_topics.get("yaskawa_b_joints", "/yaskawa_hc10_1/joint_states"),
                         "messageType": "sensor_msgs/msg/JointState",
-                        "nodeOwner": "manipulation_station (Poste B)",
+                        "nodeOwner": "gz_sim JointStatePublisher (HC10)",
+                        "hz": 0.0 if is_fault else 20.0,
+                        "active": not is_fault,
+                    },
+                    {
+                        "topic": self.usine40_topics.get("staubli_traj", "/staubli1/joint_trajectory"),
+                        "messageType": "trajectory_msgs/msg/JointTrajectory",
+                        "nodeOwner": "manipulation_station (Stäubli TX2 Reprise)",
                         "hz": 0.0 if is_fault else 10.0,
                         "active": not is_fault,
                     },
@@ -1807,13 +1936,6 @@ class CellSupervisor:
                         "nodeOwner": "zed2_inspection_node (L2 QC)",
                         "hz": 5.0 if self.sim_connected else 0.0,
                         "active": self.sim_connected,
-                    },
-                    {
-                        "topic": self.usine40_topics.get("nl_proposals", "/usine40/nl/proposals"),
-                        "messageType": "usine40_interfaces/msg/NaturalLanguagePlanProposal",
-                        "nodeOwner": "nl_planner_gateway_node (L8)",
-                        "hz": 1.0,
-                        "active": True,
                     },
                 ],
             }

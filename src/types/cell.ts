@@ -70,6 +70,7 @@ export interface ArmTelemetry {
   jointsDeg: [number, number, number, number, number, number];
   controllerLayer: string;
   hardwareInterface: string;
+  commandTopic?: string;
   rosTopic: string;
 }
 
@@ -94,15 +95,22 @@ export interface MontracTelemetry {
 export interface MobileRobotTelemetry {
   id: 'tiago';
   name: string;
+  model?: string;
   status: EquipmentStatus;
   actionLabel: string;
-  /** 0 = parked top corridor, 0.25 = Bloc A handover, 0.75 = Bloc B handover, 1 = dispatch */
+  /** 0.05 = stock, 0.25 = Poste A central bay, 0.50 = bay_center, 0.75 = Poste B central bay, 0.95 = expedition */
   corridorProgress: number;
   carryingPart: boolean;
   batteryPct: number;
+  headingRad?: number;
+  cmdVel?: { linearX: number; angularZ: number };
+  torsoLiftM?: number;
+  armJointsDeg?: number[];
+  gripperOpeningM?: number;
   navStack: string;
   hardwareInterface: string;
   rosTopic: string;
+  controlTopics?: string[];
 }
 
 export interface StandbyRobotTelemetry {
@@ -229,6 +237,9 @@ export interface LiveSimTelemetry {
   humanDistanceM: number;
   tiagoSpeedScale: number;
   tiagoWorldPose?: { x: number; y: number; z: number; yaw: number };
+  tiagoCmdVel?: { linearX: number; angularZ: number };
+  tiagoTorsoLiftM?: number;
+  tiagoGripperM?: number;
   humanWorldPose?: { x: number; y: number; z: number; yaw: number };
   activeWorkpiece?: Record<string, unknown>;
   workpieces?: Array<Record<string, unknown>>;

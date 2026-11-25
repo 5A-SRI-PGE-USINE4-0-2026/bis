@@ -323,10 +323,21 @@ class HmiStateStore:
             'yaw': -1.5708,
             'updated_at': 0.0,
         }
+        self._tiago_cmd_vel: Dict[str, float] = {
+            'linear_x': 0.0,
+            'angular_z': 0.0,
+            'updated_at': 0.0,
+        }
         self._robot_joints: Dict[str, Dict[str, Any]] = {
             'poste_a': {'joints_deg': [0.0] * 6, 'updated_at': 0.0},
             'poste_b': {'joints_deg': [0.0] * 6, 'updated_at': 0.0},
             'staubli': {'joints_deg': [0.0] * 6, 'updated_at': 0.0},
+            'tiago': {
+                'joints_deg': [44.1, 60.7, -75.7, 132.9, 52.3, -71.7, -49.9],
+                'torso_lift_m': 0.34,
+                'gripper_opening_m': 0.064,
+                'updated_at': 0.0,
+            },
         }
 
         self._stations: Dict[str, Dict[str, Any]] = {
@@ -565,6 +576,47 @@ class HmiStateStore:
             self._ros_connected = True
             self._robot_joints[key] = {'joints_deg': deg, 'updated_at': now}
 
+    def update_tiago_cmd_vel(self, linear_x: float, angular_z: float) -> None:
+        now = time.time()
+        with self._lock:
+            self._ros_connected = True
+            self._tiago_cmd_vel = {
+                'linear_x': round(_safe_float(linear_x), 4),
+                'angular_z': round(_safe_float(angular_z), 4),
+                'updated_at': now,
+            }
+
+    def update_tiago_joints(self, names: List[str], positions_rad: List[float]) -> None:
+        if not positions_rad:
+            return
+        now = time.time()
+        with self._lock:
+            self._ros_connected = True
+            entry = dict(self._robot_joints.get('tiago', {}))
+            if names and len(names) == len(positions_rad):
+                by_name = {str(n): _safe_float(v) for n, v in zip(names, positions_rad)}
+                if 'torso_lift_joint' in by_name:
+                    entry['torso_lift_m'] = round(max(0.0, min(0.35, by_name['torso_lift_joint'])), 4)
+                arm_vals = [by_name.get(f'arm_{idx}_joint') for idx in range(1, 8)]
+                if any(v is not None for v in arm_vals):
+                    prev = entry.get('joints_deg', [0.0] * 7)
+                    entry['joints_deg'] = [
+                        round(math.degrees(v), 2) if v is not None else prev[i]
+                        for i, v in enumerate(arm_vals)
+                    ]
+                lf = by_name.get('gripper_left_finger_joint')
+                rf = by_name.get('gripper_right_finger_joint')
+                if lf is not None or rf is not None:
+                    entry['gripper_opening_m'] = round(
+                        max(0.0, (lf if lf is not None else 0.0) + (rf if rf is not None else (lf or 0.0))),
+                        4,
+                    )
+            elif len(positions_rad) >= 8:
+                entry['torso_lift_m'] = round(max(0.0, min(0.35, _safe_float(positions_rad[0]))), 4)
+                entry['joints_deg'] = [round(math.degrees(_safe_float(v)), 2) for v in positions_rad[1:8]]
+            entry['updated_at'] = now
+            self._robot_joints['tiago'] = entry
+
     def update_station_status(self, data: Dict[str, Any]) -> None:
         station_id = str(data.get('station_id', '')).strip()
         if not station_id:
@@ -792,11 +844,13 @@ class HmiStateStore:
                 'uptime_sec': round(now - self._start_time, 2),
                 'ros_connected': self._ros_connected,
                 'inter_bloc_link': 'tiago',
+                'tiago_model': 'PAL Robotics TIAGo (7-DOF + Parallel Gripper)',
                 'kpi': dict(self._kpi),
                 'active_plan': list(self._active_plan),
                 'safety': dict(self._safety),
                 'human_pose': dict(self._human_pose),
                 'tiago_pose': dict(self._tiago_pose),
+                'tiago_cmd_vel': dict(self._tiago_cmd_vel),
                 'robot_joints': {k: dict(v) for k, v in self._robot_joints.items()},
                 'stations': {k: dict(v) for k, v in self._stations.items()},
                 'shuttles': {k: dict(v) for k, v in self._shuttles.items()},
