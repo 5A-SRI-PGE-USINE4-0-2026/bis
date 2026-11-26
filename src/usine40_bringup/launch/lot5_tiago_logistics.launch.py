@@ -34,11 +34,11 @@ def generate_launch_description() -> LaunchDescription:
                 'controller.dock_yaw_tol': 0.005,
                 'carry_offset': [0.580, 0.0, 0.920],
                 'gripper_open_pos': 0.066,
-                'gripper_close_wait_sec': 0.75,
-                'gripper_open_wait_sec': 0.65,
+                'gripper_close_wait_sec': 1.10,
+                'gripper_open_wait_sec': 0.90,
                 'joint_prismatic_tol_m': 0.005,
                 'joint_revolute_tol_rad': 0.035,
-                'joint_converge_timeout_sec': 7.0,
+                'joint_converge_timeout_sec': 12.0,
                 'arm_motion_duration_sec': 1.30,
                 # Center 10mm jaw pads at +10mm inside the [0..24mm] T-neck (+5mm above 96mm base
                 # shoulders and -9mm below 50mm cap) on both 0.720m (Stock/Exp) and 0.6324m (Poste A/B) tables

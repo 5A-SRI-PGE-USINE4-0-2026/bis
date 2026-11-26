@@ -75,7 +75,7 @@ class ProductionOrchestratorNode(Node):
         self.declare_parameter('manipulation_speed_scale', 1.0)
         self.declare_parameter('camera_settle_sec', 0.35)
         self.declare_parameter('action_server_wait_timeout_sec', 15.0)
-        self.declare_parameter('action_goal_timeout_sec', 120.0)
+        self.declare_parameter('action_goal_timeout_sec', 240.0)
         self.declare_parameter('service_call_timeout_sec', 15.0)
         self.declare_parameter('safety_retry_timeout_sec', 60.0)
         self.declare_parameter('poll_interval_sec', 0.25)

@@ -638,6 +638,7 @@ def build_physics_gazebo_and_robots_actions(
     use_sim_time: Any,
     enable_gui: bool,
     start_paused: bool,
+    skip_models: set[str] | None = None,
 ) -> list[Any]:
     """Build Gazebo Harmonic server + physics-enabled robot spawn actions."""
     with open(robot_config_path, 'r', encoding='utf-8') as f:
@@ -724,6 +725,8 @@ def build_physics_gazebo_and_robots_actions(
     for robot in robots:
         robot_name = str(robot['name']).strip()
         model_name = _resolve_model_name(robot)
+        if skip_models and model_name in skip_models:
+            continue
         x_pose = float(robot.get('x_pose', 0.0))
         y_pose = float(robot.get('y_pose', 0.0))
         z_pose = float(robot.get('z_pose', 0.0))

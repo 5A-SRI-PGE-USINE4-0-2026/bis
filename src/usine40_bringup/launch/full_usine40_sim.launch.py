@@ -66,21 +66,47 @@ def _setup_full_simulation(context, *args, **kwargs):
     start_paused = LaunchConfiguration('start_paused')
     gz_partition = LaunchConfiguration('gz_partition')
 
+    yaskawa_backend = LaunchConfiguration('yaskawa_backend').perform(context).strip().lower()
+    if yaskawa_backend not in {'niel_ros2_control', 'legacy_gz'}:
+        raise ValueError(
+            f'Unknown yaskawa_backend "{yaskawa_backend}". '
+            'Valid values: niel_ros2_control, legacy_gz'
+        )
+    use_niel_yaskawa = yaskawa_backend == 'niel_ros2_control'
+
     mfja_desc_share = ''
     control_share = ''
+    mfja_yaskawa_desc_parent = ''
+    mfja_yaskawa_gz_share = ''
     if enable_gazebo:
         mfja_desc_share = get_package_share_directory('mfja_3rd_floor_description')
         control_share = get_package_share_directory('mfja_robot_control_config')
+        if use_niel_yaskawa:
+            mfja_yaskawa_desc_parent = os.path.dirname(
+                get_package_share_directory('mfja_yaskawa_description')
+            )
+            mfja_yaskawa_gz_share = get_package_share_directory('mfja_yaskawa_gazebo')
     else:
         try:
             mfja_desc_share = get_package_share_directory('mfja_3rd_floor_description')
         except PackageNotFoundError:
             mfja_desc_share = ''
+        if use_niel_yaskawa:
+            try:
+                mfja_yaskawa_desc_parent = os.path.dirname(
+                    get_package_share_directory('mfja_yaskawa_description')
+                )
+            except PackageNotFoundError:
+                mfja_yaskawa_desc_parent = ''
 
     usine40_models = os.path.join(usine40_desc_share, 'models')
     mfja_models = os.path.join(mfja_desc_share, 'models') if mfja_desc_share else ''
-    merged_model_path = _merge_gz_paths('GZ_SIM_MODEL_PATH', [usine40_models, mfja_models])
-    merged_resource_path = _merge_gz_paths('GZ_SIM_RESOURCE_PATH', [usine40_models, mfja_models])
+    merged_model_path = _merge_gz_paths(
+        'GZ_SIM_MODEL_PATH', [usine40_models, mfja_models, mfja_yaskawa_desc_parent]
+    )
+    merged_resource_path = _merge_gz_paths(
+        'GZ_SIM_RESOURCE_PATH', [usine40_models, mfja_models, mfja_yaskawa_desc_parent]
+    )
 
     # Set both process env and launch SetEnvironmentVariable so multi_robot_sim.launch.py's
     # _launch_setup OpaqueFunction always includes BOTH model trees in Gazebo Harmonic.
@@ -441,7 +467,7 @@ if __name__ == '__main__':
             if os.path.isfile(sim_world_arg + '.world')
             else os.path.join(mfja_desc_share, 'worlds', sim_world_arg + '.world')
         )
-        # Stage 1 (t=0s): Gazebo Harmonic + DART-physics-enabled 5 Robots + bridges
+        # Stage 1 (t=0s): Gazebo Harmonic + DART-physics-enabled robots + bridges
         actions.extend(
             spawner_mod.build_physics_gazebo_and_robots_actions(
                 world_file_path=world_file_full,
@@ -455,8 +481,58 @@ if __name__ == '__main__':
                 use_sim_time=use_sim_time,
                 enable_gui=_as_bool(LaunchConfiguration('gui').perform(context)),
                 start_paused=_as_bool(LaunchConfiguration('start_paused').perform(context)),
+                skip_models={'yaskawa_hc10', 'yaskawa_hc10dt'} if use_niel_yaskawa else None,
             )
         )
+
+        # Stage 1b (t=3.5s): Niel's unmodified mfja_yaskawa ros2_control Yaskawa arms + standalone DART EEF jaws
+        if use_niel_yaskawa and mfja_yaskawa_gz_share:
+            eef_path = os.path.join(os.path.dirname(__file__), 'niel_yaskawa_eef_bridge.py')
+            eef_spec = importlib.util.spec_from_file_location('niel_yaskawa_eef_bridge', eef_path)
+            assert eef_spec is not None and eef_spec.loader is not None
+            eef_mod = importlib.util.module_from_spec(eef_spec)
+            eef_spec.loader.exec_module(eef_mod)
+
+            actions.append(
+                TimerAction(
+                    period=3.5,
+                    actions=[
+                        GroupAction(
+                            scoped=True,
+                            actions=[
+                                IncludeLaunchDescription(
+                                    PythonLaunchDescriptionSource(
+                                        os.path.join(
+                                            mfja_yaskawa_gz_share,
+                                            'launch',
+                                            'yaskawa_gazebo.launch.py',
+                                        )
+                                    ),
+                                    launch_arguments={
+                                        'start_gazebo': 'false',
+                                        'world_name': world_entity_name,
+                                        'gz_partition': gz_partition,
+                                        'poses': 'room_315',
+                                        'robots': 'left,right',
+                                        'motoros2_sim': LaunchConfiguration('yaskawa_motoros2_sim'),
+                                        'activate_arm_controller': 'false',
+                                        'publish_robot_tf': 'true',
+                                    }.items(),
+                                ),
+                            ],
+                        ),
+                    ],
+                )
+            )
+            actions.append(
+                TimerAction(
+                    period=4.0,
+                    actions=eef_mod.build_niel_eef_gazebo_actions(
+                        world_entity_name=world_entity_name,
+                        use_sim_time=use_sim_time,
+                    ),
+                )
+            )
 
         # Stage 2 (t=4.5s): Upstream Room 315 Dual Montrac Shuttles + 3-DOF DART Joint Controllers
         shuttle_joint_bridge_topics = [
@@ -594,6 +670,16 @@ if __name__ == '__main__':
                                 'use_sim_time': 'false',
                                 'world_name': world_entity_name,
                                 'enable_l8': 'false',
+                                'poste_a_joint_states_topic': (
+                                    '/yaskawa_LEFT/joint_state_broadcaster/joint_states'
+                                    if use_niel_yaskawa
+                                    else '/yaskawa_hc10dt_1/joint_states'
+                                ),
+                                'poste_b_joint_states_topic': (
+                                    '/yaskawa_RIGHT/joint_state_broadcaster/joint_states'
+                                    if use_niel_yaskawa
+                                    else '/yaskawa_hc10_1/joint_states'
+                                ),
                             }.items(),
                         ),
                     ],
@@ -636,8 +722,11 @@ if __name__ == '__main__':
                             launch_arguments={
                                 'station_id': 'all',
                                 'use_sim_time': 'false',
-                                'enable_ros1_bridge_adapter': LaunchConfiguration(
-                                    'enable_ros1_bridge_adapter'
+                                'yaskawa_backend': yaskawa_backend,
+                                'enable_ros1_bridge_adapter': (
+                                    'false'
+                                    if use_niel_yaskawa
+                                    else LaunchConfiguration('enable_ros1_bridge_adapter')
                                 ),
                             }.items(),
                         ),
@@ -801,6 +890,18 @@ def generate_launch_description() -> LaunchDescription:
             default_value='true',
             choices=['true', 'false'],
             description='Start MotoROS ROS 1 parity adapter (/yaskawa_LEFT & /yaskawa_RIGHT).',
+        ),
+        DeclareLaunchArgument(
+            'yaskawa_backend',
+            default_value='niel_ros2_control',
+            choices=['niel_ros2_control', 'legacy_gz'],
+            description='Yaskawa arm backend: unmodified Niel mfja_yaskawa (niel_ros2_control) or legacy Gazebo.',
+        ),
+        DeclareLaunchArgument(
+            'yaskawa_motoros2_sim',
+            default_value='true',
+            choices=['true', 'false'],
+            description='Start Niel mfja_yaskawa_motoros2_sim imitation alongside gz_ros2_control.',
         ),
         DeclareLaunchArgument(
             'enable_rail_camera_bridge',

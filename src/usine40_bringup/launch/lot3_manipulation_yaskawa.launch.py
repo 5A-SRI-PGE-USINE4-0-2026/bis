@@ -38,6 +38,9 @@ def generate_launch_description() -> LaunchDescription:
                 ),
                 'joint_settle_timeout_sec': 8.0,
                 'min_gripper_wait_sec': 0.70,
+                'yaskawa_backend': ParameterValue(
+                    LaunchConfiguration('yaskawa_backend'), value_type=str
+                ),
             }
         ],
     )
@@ -107,6 +110,12 @@ def generate_launch_description() -> LaunchDescription:
             default_value='false',
             choices=['true', 'false'],
             description='Auto-enable simulated MotoROS servos (false = require /robot_enable).',
+        ),
+        DeclareLaunchArgument(
+            'yaskawa_backend',
+            default_value='niel_ros2_control',
+            choices=['niel_ros2_control', 'legacy_gz'],
+            description='Controller backend for Yaskawa arms: niel_ros2_control or legacy_gz.',
         ),
         manipulation_node,
         ros1_adapter_node,

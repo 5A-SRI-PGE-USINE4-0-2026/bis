@@ -28,6 +28,15 @@ YASKAWA_JOINT_NAMES: Tuple[str, ...] = (
     'joint_6_t',
 )
 
+NIEL_YASKAWA_JOINT_NAMES: Tuple[str, ...] = (
+    'joint_1',
+    'joint_2',
+    'joint_3',
+    'joint_4',
+    'joint_5',
+    'joint_6',
+)
+
 STAUBLI_JOINT_NAMES: Tuple[str, ...] = (
     'joint_1',
     'joint_2',
@@ -87,6 +96,7 @@ HOLDER_ALIASES: Dict[str, str] = {
     'poste_a': 'poste_a_fixture',
     'poste_a_arm': 'poste_a_ee',
     'yaskawa_hc10dt_1': 'poste_a_ee',
+    'yaskawa_left': 'poste_a_ee',
     'dzi1l': 'left_slot_1',
     'dzi3l': 'left_slot_3',
     'dzi1r': 'right_slot_1',
@@ -97,6 +107,7 @@ HOLDER_ALIASES: Dict[str, str] = {
     'poste_b': 'poste_b_fixture',
     'poste_b_arm': 'poste_b_ee',
     'yaskawa_hc10_1': 'poste_b_ee',
+    'yaskawa_right': 'poste_b_ee',
     'staubli': 'staubli_fixture',
     'staubli1': 'staubli_ee',
     'staubli_arm': 'staubli_ee',
@@ -498,6 +509,17 @@ class WorkpieceTwinEngine:
         positions: Optional[Sequence[float]] = None,
     ) -> bool:
         extracted = _extract_ordered_joints(YASKAWA_JOINT_NAMES, names_or_positions, positions)
+        if extracted is None and positions is not None:
+            niel = _extract_ordered_joints(NIEL_YASKAWA_JOINT_NAMES, names_or_positions, positions)
+            if niel is not None:
+                extracted = (
+                    niel[0],
+                    niel[1],
+                    niel[2] + 0.5 * math.pi,
+                    niel[3],
+                    niel[4],
+                    niel[5],
+                )
         if extracted is None:
             return False
         self.poste_a_joints = extracted
@@ -509,6 +531,8 @@ class WorkpieceTwinEngine:
         positions: Optional[Sequence[float]] = None,
     ) -> bool:
         extracted = _extract_ordered_joints(YASKAWA_JOINT_NAMES, names_or_positions, positions)
+        if extracted is None and positions is not None:
+            extracted = _extract_ordered_joints(NIEL_YASKAWA_JOINT_NAMES, names_or_positions, positions)
         if extracted is None:
             return False
         self.poste_b_joints = extracted

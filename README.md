@@ -4,7 +4,7 @@ Simulation complète **ROS 2 Jazzy + Gazebo Harmonic** et **IHM Web React/TypeSc
 
 - **L1 — Supervision, PlanSys2 / POPF & Sécurité Fail-Closed** (`usine40_supervision`, `ros2_ws/src/mfja_orchestrator`) : planification PDDL (`domain_usine40.pddl` / `salle315_domain.pddl`), superviseur L1 et pont WebSocket, replanification dynamique en cas de défaut, interlocks de zones, arrêt d'urgence global cascadé et surveillance collaborative **ISO/TS 15066**.
 - **L2 — Perception & Contrôle Qualité ZED 2** (`usine40_perception`) : flux RGB-D ZED 2 Poste A & Poste B, détection OpenCV HSV + `minAreaRect` + filtrage profondeur des bras Yaskawa, flux HUD annotés 5 Hz.
-- **L3 — Manipulation & Parité MotoROS ROS 1** (`usine40_manipulation`) : Yaskawa HC10DT (Poste A), Yaskawa HC10 (Poste B), Stäubli TX2-60L (reprise défauts), et couche de parité `/yaskawa_LEFT` & `/yaskawa_RIGHT`.
+- **L3 — Manipulation & Parité MotoROS ROS 1** (`usine40_manipulation`, `src/PGE/yaskawa`) : Yaskawa HC10DT (Poste A, `/yaskawa_LEFT`) et HC10 (Poste B, `/yaskawa_RIGHT`) pilotés par le contrôleur `ros2_control` + `motoros2_sim` d'origine Niel (`src/PGE/` strictement non modifié, backend par défaut `yaskawa_backend:=niel_ros2_control`, repli `yaskawa_backend:=legacy_gz_traj` conservé), préhenseurs physiques autonomes 6-DOF DART et robot Stäubli TX2-60L (reprise défauts).
 - **L4 — Intralogistique Montrac Intra-Bloc** (`usine40_montrac`) : navettes cinématiques locales aux boucles Zone A et Zone B (physiquement indépendantes, aucun convoyeur A↔B).
 - **L5 — Logistique Collaborative TIAGo** (`usine40_tiago`) : modèle PAL Robotics TIAGo authentique + pince parallèle `pal-gripper` avec 100 % des maillages `<collision>` actifs (`0xffff`), commande base pure en vitesse `/tiago1/cmd_vel` (`DiffDrive`), navigation couloir nord & baie centrale collaborative sans collision avec les carters de protection (`carter_gauche` / `carter_droit`), et **transfert inter-blocs exclusif Bloc A → Bloc B** (`PICK_POSTE_A_DELIVER_POSTE_B`), localisation monde sans dérive, asservissement fermé `/tiago1/joint_states` (10-DOF) et sécurité ISO/TS 15066.
 - **L6 — Bringup Modulaire & Kit de Réutilisabilité** (`usine40_bringup`, `docs/`) : launch files par lot (`lot1`..`lot8`), MVP mono-station et simulation complète connectée automatiquement au pont WebSocket `:9090` et au serveur `:8080`.
@@ -45,8 +45,9 @@ Lorsque `full_usine40_sim.launch.py` ou `lot7_hmi_dashboard.launch.py` est lanc�
 git clone https://github.com/guilhem0908/usine40-mfja-room315-sim.git
 cd usine40-mfja-room315-sim
 
-# 2. Cloner le dépôt amont MFJA (branche INTERNSHIP-ALI-2026) dans src/
+# 2. Cloner le dépôt amont MFJA (branche INTERNSHIP-ALI-2026) dans src/ et installer les dépendances MotoROS2
 git clone -b INTERNSHIP-ALI-2026 https://github.com/aip-primeca-occitanie/mfja_3rd_floor_gz.git src/mfja_3rd_floor_gz
+bash scripts/setup_niel_yaskawa_deps.sh
 
 # 3. Compiler le workspace (ROS 2 Jazzy)
 bash scripts/build_workspace.sh

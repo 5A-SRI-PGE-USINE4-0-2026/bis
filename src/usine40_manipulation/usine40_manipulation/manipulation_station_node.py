@@ -27,17 +27,42 @@ import threading
 import time
 from typing import Any, Sequence
 
+from action_msgs.msg import GoalStatus
+from control_msgs.action import FollowJointTrajectory
+from control_msgs.msg import DynamicJointState
+from controller_manager_msgs.srv import ListControllers, SwitchController
 import rclpy
-from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, Float64MultiArray
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from usine40_interfaces.action import ExecuteManipulation
 from usine40_interfaces.msg import SafetyStatus, StationStatus
 from usine40_interfaces.srv import AttachWorkpiece, AuthorizeAction
+
+try:
+    from motoros2_interfaces.srv import ResetError, StartPointQueueMode
+
+    HAS_MOTOROS2_INTERFACES = True
+except ImportError:  # pragma: no cover - optional when motoros2_interfaces is absent
+    ResetError = None  # type: ignore[assignment,misc]
+    StartPointQueueMode = None  # type: ignore[assignment,misc]
+    HAS_MOTOROS2_INTERFACES = False
+
+from usine40_manipulation.niel_yaskawa_adapter import (
+    NIEL_ARM_PROFILES,
+    NIEL_GRIPPER_REQUESTS,
+    NIEL_YASKAWA_JOINTS,
+    NielArmProfile,
+    extract_gripper_states,
+    gripper_command_vector,
+    is_gripper_flag_set,
+    scenario_to_niel_joints,
+)
 
 from usine40_manipulation.trajectory_utils import (
     OperationStep,
@@ -59,10 +84,21 @@ class StationRuntime:
     """Mutable per-station ROS interfaces and execution state."""
 
     config: StationConfig
-    traj_pub: Any
-    gripper_pub: Any
-    joint_state_sub: Any
-    action_server: Any
+    traj_pub: Any = None
+    gripper_pub: Any = None
+    joint_state_sub: Any = None
+    action_server: Any = None
+    niel_profile: NielArmProfile | None = None
+    niel_action_client: Any = None
+    niel_list_ctrl_client: Any = None
+    niel_switch_ctrl_client: Any = None
+    niel_start_pq_client: Any = None
+    niel_reset_err_client: Any = None
+    niel_gripper_pub: Any = None
+    niel_dyn_state_sub: Any = None
+    latest_gripper_states: dict[str, float] | None = None
+    niel_arm_ready: bool = False
+    active_niel_goal_handle: Any = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     state: str = 'IDLE'
     current_action: str = ''
@@ -101,9 +137,32 @@ class ManipulationStationNode(Node):
         self.declare_parameter('safety_status_topic', '/usine40/safety/status')
         self.declare_parameter('workpiece_manage_service', '/usine40/workpieces/manage')
         self.declare_parameter('station_status_topic', '/usine40/stations/status')
+        self.declare_parameter('yaskawa_backend', 'niel_ros2_control')
+        self.declare_parameter('niel_gripper_hold_sec', 0.25)
+        self.declare_parameter('niel_gripper_timeout_sec', 4.0)
+        self.declare_parameter('niel_controller_timeout_sec', 30.0)
+        self.declare_parameter('niel_velocity_safety_factor', 0.65)
 
         requested_station = str(self.get_parameter('station_id').value).strip()
         config_path = str(self.get_parameter('trajectories_config').value).strip()
+        self._yaskawa_backend = str(self.get_parameter('yaskawa_backend').value).strip().lower()
+        if self._yaskawa_backend not in {'niel_ros2_control', 'legacy_gz'}:
+            raise ValueError(
+                f'Unknown yaskawa_backend "{self._yaskawa_backend}". '
+                'Valid values: niel_ros2_control, legacy_gz'
+            )
+        self._niel_gripper_hold_sec = max(
+            0.05, float(self.get_parameter('niel_gripper_hold_sec').value)
+        )
+        self._niel_gripper_timeout_sec = max(
+            1.0, float(self.get_parameter('niel_gripper_timeout_sec').value)
+        )
+        self._niel_ctrl_timeout_sec = max(
+            5.0, float(self.get_parameter('niel_controller_timeout_sec').value)
+        )
+        self._niel_vel_safety = min(
+            0.95, max(0.2, float(self.get_parameter('niel_velocity_safety_factor').value))
+        )
 
         self._trajectory_rate_hz = float(self.get_parameter('trajectory_rate_hz').value)
         self._default_speed_scale = float(self.get_parameter('default_speed_scale').value)
@@ -195,19 +254,6 @@ class ManipulationStationNode(Node):
         self._stations: dict[str, StationRuntime] = {}
         for sid in selected_ids:
             cfg = all_stations[sid]
-            traj_pub = self.create_publisher(
-                JointTrajectory, f'/{cfg.robot_name}/joint_trajectory', 10
-            )
-            gripper_pub = self.create_publisher(
-                Float64, f'/{cfg.robot_name}/gripper/position_command', 10
-            )
-            joint_sub = self.create_subscription(
-                JointState,
-                f'/{cfg.robot_name}/joint_states',
-                lambda msg, station_key=sid: self._on_joint_state(station_key, msg),
-                10,
-                callback_group=self._cb_group,
-            )
             action_name = f'/usine40/manipulation/{sid}/execute'
             action_server = ActionServer(
                 self,
@@ -222,19 +268,109 @@ class ManipulationStationNode(Node):
                 cancel_callback=self._handle_cancel,
                 callback_group=self._cb_group,
             )
-            runtime = StationRuntime(
-                config=cfg,
-                traj_pub=traj_pub,
-                gripper_pub=gripper_pub,
-                joint_state_sub=joint_sub,
-                action_server=action_server,
-                last_commanded_positions=cfg.waypoints.get('home'),
-            )
-            self._stations[sid] = runtime
-            self.get_logger().info(
-                f'Station "{sid}" ({cfg.robot_name}) serving {action_name} '
-                f'with operations: {sorted(cfg.operations.keys())}'
-            )
+
+            use_niel = self._yaskawa_backend == 'niel_ros2_control' and sid in NIEL_ARM_PROFILES
+            if use_niel:
+                nprofile = NIEL_ARM_PROFILES[sid]
+                joint_sub = self.create_subscription(
+                    JointState,
+                    nprofile.joint_states_topic,
+                    lambda msg, station_key=sid: self._on_joint_state(station_key, msg),
+                    qos_profile_sensor_data,
+                    callback_group=self._cb_group,
+                )
+                dyn_sub = self.create_subscription(
+                    DynamicJointState,
+                    nprofile.dynamic_joint_states_topic,
+                    lambda msg, station_key=sid: self._on_dyn_joint_state(station_key, msg),
+                    qos_profile_sensor_data,
+                    callback_group=self._cb_group,
+                )
+                niel_action = ActionClient(
+                    self,
+                    FollowJointTrajectory,
+                    nprofile.action_name,
+                    callback_group=self._cb_group,
+                )
+                niel_grip_pub = self.create_publisher(
+                    Float64MultiArray,
+                    nprofile.gripper_commands_topic,
+                    10,
+                )
+                list_cli = self.create_client(
+                    ListControllers,
+                    f'{nprofile.controller_manager}/list_controllers',
+                    callback_group=self._cb_group,
+                )
+                switch_cli = self.create_client(
+                    SwitchController,
+                    f'{nprofile.controller_manager}/switch_controller',
+                    callback_group=self._cb_group,
+                )
+                pq_cli = (
+                    self.create_client(
+                        StartPointQueueMode,
+                        nprofile.start_point_queue_service,
+                        callback_group=self._cb_group,
+                    )
+                    if HAS_MOTOROS2_INTERFACES and StartPointQueueMode is not None
+                    else None
+                )
+                rst_cli = (
+                    self.create_client(
+                        ResetError,
+                        nprofile.reset_error_service,
+                        callback_group=self._cb_group,
+                    )
+                    if HAS_MOTOROS2_INTERFACES and ResetError is not None
+                    else None
+                )
+                runtime = StationRuntime(
+                    config=cfg,
+                    joint_state_sub=joint_sub,
+                    action_server=action_server,
+                    niel_profile=nprofile,
+                    niel_action_client=niel_action,
+                    niel_list_ctrl_client=list_cli,
+                    niel_switch_ctrl_client=switch_cli,
+                    niel_start_pq_client=pq_cli,
+                    niel_reset_err_client=rst_cli,
+                    niel_gripper_pub=niel_grip_pub,
+                    niel_dyn_state_sub=dyn_sub,
+                    last_commanded_positions=scenario_to_niel_joints(sid, cfg.waypoints['home']),
+                )
+                self._stations[sid] = runtime
+                self.get_logger().info(
+                    f'Station "{sid}" ({nprofile.namespace} via mfja_yaskawa ros2_control) '
+                    f'serving {action_name} -> {nprofile.action_name}'
+                )
+            else:
+                traj_pub = self.create_publisher(
+                    JointTrajectory, f'/{cfg.robot_name}/joint_trajectory', 10
+                )
+                gripper_pub = self.create_publisher(
+                    Float64, f'/{cfg.robot_name}/gripper/position_command', 10
+                )
+                joint_sub = self.create_subscription(
+                    JointState,
+                    f'/{cfg.robot_name}/joint_states',
+                    lambda msg, station_key=sid: self._on_joint_state(station_key, msg),
+                    10,
+                    callback_group=self._cb_group,
+                )
+                runtime = StationRuntime(
+                    config=cfg,
+                    traj_pub=traj_pub,
+                    gripper_pub=gripper_pub,
+                    joint_state_sub=joint_sub,
+                    action_server=action_server,
+                    last_commanded_positions=cfg.waypoints.get('home'),
+                )
+                self._stations[sid] = runtime
+                self.get_logger().info(
+                    f'Station "{sid}" ({cfg.robot_name}) serving {action_name} '
+                    f'with operations: {sorted(cfg.operations.keys())}'
+                )
 
         status_rate = max(
             0.2, float(self.get_parameter('status_publish_rate_hz').value)
@@ -251,20 +387,32 @@ class ManipulationStationNode(Node):
     # ------------------------------------------------------------------
     def _on_joint_state(self, station_id: str, msg: JointState) -> None:
         runtime = self._stations[station_id]
+        jnames = (
+            runtime.niel_profile.joint_names
+            if runtime.niel_profile is not None
+            else runtime.config.joint_names
+        )
+        jlimits = (
+            runtime.niel_profile.joint_limits
+            if runtime.niel_profile is not None
+            else runtime.config.joint_limits
+        )
         try:
-            ordered = reorder_joint_vector(
-                msg.name, msg.position, runtime.config.joint_names
-            )
+            ordered = reorder_joint_vector(msg.name, msg.position, jnames)
         except ValueError:
             return
-        # Clamp tiny physics solver overshoots into exact SDF bounds.
+        # Clamp tiny physics solver overshoots into exact URDF/SDF bounds.
         clamped = tuple(
             min(max(val, lo), hi)
-            for val, (lo, hi) in zip(
-                ordered, runtime.config.joint_limits, strict=True
-            )
+            for val, (lo, hi) in zip(ordered, jlimits, strict=True)
         )
         runtime.latest_positions = clamped
+
+    def _on_dyn_joint_state(self, station_id: str, msg: DynamicJointState) -> None:
+        runtime = self._stations[station_id]
+        states = extract_gripper_states(msg.joint_names, msg.interface_values)
+        if states is not None:
+            runtime.latest_gripper_states = states
 
     def _on_safety_status(self, msg: SafetyStatus) -> None:
         with self._safety_lock:
@@ -277,6 +425,8 @@ class ManipulationStationNode(Node):
                 f'E-STOP ACTIVE ({msg.active_veto_reason}) — halting active manipulation stations!'
             )
             for sid, runtime in self._stations.items():
+                if runtime.niel_profile is not None:
+                    runtime.niel_arm_ready = False
                 if runtime.active_motion:
                     self._command_hold_position(runtime)
                     self._set_station_status(
@@ -531,6 +681,14 @@ class ManipulationStationNode(Node):
         return msg
 
     def _command_hold_position(self, runtime: StationRuntime) -> None:
+        if runtime.niel_profile is not None:
+            gh = runtime.active_niel_goal_handle
+            if gh is not None:
+                try:
+                    gh.cancel_goal_async()
+                except Exception:
+                    pass
+            return
         hold_q = runtime.latest_positions or runtime.last_commanded_positions
         if hold_q is None:
             return
@@ -542,12 +700,176 @@ class ManipulationStationNode(Node):
         )
         runtime.last_commanded_positions = hold_q
 
+    def _ensure_niel_arm_ready(self, runtime: StationRuntime) -> tuple[bool, str]:
+        assert runtime.niel_profile is not None
+        nprofile = runtime.niel_profile
+        if runtime.niel_arm_ready and runtime.niel_action_client.server_is_ready():
+            return True, ''
+
+        ok, list_resp, err = self._call_service_sync(
+            runtime.niel_list_ctrl_client,
+            ListControllers.Request(),
+            self._niel_ctrl_timeout_sec,
+        )
+        if not ok or list_resp is None:
+            return False, f'{nprofile.namespace} controller_manager unavailable: {err}'
+
+        arm_state = next(
+            (c.state for c in list_resp.controller if c.name == 'arm_controller'),
+            None,
+        )
+        if arm_state is None:
+            return False, f'{nprofile.namespace}/arm_controller not loaded'
+
+        if arm_state != 'active':
+            if (
+                runtime.niel_start_pq_client is not None
+                and StartPointQueueMode is not None
+                and runtime.niel_start_pq_client.wait_for_service(timeout_sec=5.0)
+            ):
+                ok_pq, pq_resp, pq_err = self._call_service_sync(
+                    runtime.niel_start_pq_client,
+                    StartPointQueueMode.Request(),
+                    5.0,
+                )
+                if ok_pq and pq_resp is not None and pq_resp.result_code.value == 102:
+                    if runtime.niel_reset_err_client is not None and ResetError is not None:
+                        self._call_service_sync(
+                            runtime.niel_reset_err_client, ResetError.Request(), 3.0
+                        )
+                    ok_pq, pq_resp, pq_err = self._call_service_sync(
+                        runtime.niel_start_pq_client,
+                        StartPointQueueMode.Request(),
+                        5.0,
+                    )
+                if not ok_pq or pq_resp is None:
+                    return False, f'{nprofile.namespace} start_point_queue_mode failed: {pq_err}'
+                if pq_resp.result_code.value != 1:
+                    return (
+                        False,
+                        f'{nprofile.namespace} start_point_queue_mode returned '
+                        f'{pq_resp.result_code.value}: {pq_resp.message}',
+                    )
+
+            sw_req = SwitchController.Request()
+            sw_req.activate_controllers = ['arm_controller']
+            sw_req.strictness = SwitchController.Request.STRICT
+            sw_req.timeout.sec = 5
+            ok_sw, sw_resp, sw_err = self._call_service_sync(
+                runtime.niel_switch_ctrl_client, sw_req, 10.0
+            )
+            if not ok_sw or sw_resp is None or not sw_resp.ok:
+                return (
+                    False,
+                    f'{nprofile.namespace} failed to activate arm_controller: {sw_err}',
+                )
+
+        if not runtime.niel_action_client.wait_for_server(timeout_sec=10.0):
+            return False, f'Action server {nprofile.action_name} unavailable'
+
+        runtime.niel_arm_ready = True
+        self.get_logger().info(
+            f'Activated {nprofile.namespace}/arm_controller ({nprofile.action_name})'
+        )
+        return True, ''
+
+    def _wait_niel_gripper_states(
+        self,
+        runtime: StationRuntime,
+        pred,
+        timeout_sec: float,
+        values: list[float] | None,
+        goal_handle: Any,
+    ) -> tuple[bool, str]:
+        deadline = time.monotonic() + timeout_sec
+        last_send = 0.0
+        while rclpy.ok() and time.monotonic() < deadline:
+            if self._is_estop_active():
+                return False, 'Aborted: E-Stop active'
+            if goal_handle is not None and goal_handle.is_cancel_requested:
+                return False, 'Canceled by client request'
+            if values is not None and (time.monotonic() - last_send) >= 0.2:
+                runtime.niel_gripper_pub.publish(Float64MultiArray(data=values))
+                last_send = time.monotonic()
+            st = runtime.latest_gripper_states
+            if st is not None and pred(st):
+                return True, ''
+            time.sleep(0.03)
+        return False, 'Timed out waiting for Niel gripper_controller state transition'
+
+    def _publish_niel_gripper(
+        self,
+        runtime: StationRuntime,
+        action: str,
+        goal_handle: Any,
+    ) -> tuple[bool, str]:
+        assert runtime.niel_profile is not None
+        req_name = 'open' if action == 'open' else 'close'
+        released = gripper_command_vector(None)
+        pulsed = gripper_command_vector(req_name)
+
+        if runtime.latest_gripper_states is not None:
+            if is_gripper_flag_set(runtime.latest_gripper_states, req_name):
+                ok, err = self._wait_niel_gripper_states(
+                    runtime,
+                    lambda s: not is_gripper_flag_set(s, req_name),
+                    self._niel_gripper_timeout_sec,
+                    released,
+                    goal_handle,
+                )
+                if not ok:
+                    return False, err
+
+            ok, err = self._wait_niel_gripper_states(
+                runtime,
+                lambda s: is_gripper_flag_set(s, req_name),
+                self._niel_gripper_timeout_sec,
+                pulsed,
+                goal_handle,
+            )
+            if not ok:
+                return False, err
+
+            hold_end = time.monotonic() + self._niel_gripper_hold_sec
+            while rclpy.ok() and time.monotonic() < hold_end:
+                if self._is_estop_active():
+                    runtime.niel_gripper_pub.publish(Float64MultiArray(data=released))
+                    return False, 'Aborted: E-Stop active'
+                time.sleep(0.03)
+
+            ok, err = self._wait_niel_gripper_states(
+                runtime,
+                lambda s: not any(is_gripper_flag_set(s, n) for n in NIEL_GRIPPER_REQUESTS),
+                self._niel_gripper_timeout_sec,
+                released,
+                goal_handle,
+            )
+            if not ok:
+                runtime.niel_gripper_pub.publish(Float64MultiArray(data=released))
+                return False, err
+        else:
+            runtime.niel_gripper_pub.publish(Float64MultiArray(data=pulsed))
+            time.sleep(0.15)
+            runtime.niel_gripper_pub.publish(Float64MultiArray(data=released))
+
+        wait_after = max(
+            0.0,
+            max(float(runtime.config.gripper.actuation_wait_sec), self._min_gripper_wait_sec)
+            - self._niel_gripper_hold_sec,
+        )
+        if wait_after > 0.0:
+            return self._wait_duration(wait_after, goal_handle=goal_handle)
+        return True, ''
+
     def _publish_gripper(
         self,
         runtime: StationRuntime,
         action: str,
         goal_handle: Any,
     ) -> tuple[bool, str]:
+        if runtime.niel_profile is not None:
+            return self._publish_niel_gripper(runtime, action, goal_handle)
+
         target_m = (
             max(float(runtime.config.gripper.open_position_m), 0.044)
             if action == 'open'
@@ -569,6 +891,141 @@ class ManipulationStationNode(Node):
             goal_handle=goal_handle,
         )
 
+    def _execute_niel_trajectory_segment(
+        self,
+        runtime: StationRuntime,
+        q_target_scenario: tuple[float, ...],
+        nominal_duration_sec: float,
+        speed_scale: float,
+        goal_handle: Any,
+    ) -> tuple[bool, str]:
+        assert runtime.niel_profile is not None
+        nprofile = runtime.niel_profile
+        ready_ok, ready_err = self._ensure_niel_arm_ready(runtime)
+        if not ready_ok:
+            return False, ready_err
+
+        q_start, start_err = self._resolve_start_positions(runtime)
+        if q_start is None:
+            return False, start_err
+
+        q_target = scenario_to_niel_joints(runtime.config.station_id, q_target_scenario)
+        max_delta = max(abs(t - s) for s, t in zip(q_start, q_target, strict=True))
+        if max_delta < 1e-3:
+            runtime.last_commanded_positions = q_target
+            return True, ''
+
+        scaled_duration = max(0.35, nominal_duration_sec / speed_scale)
+        min_safe_duration = min_duration_for_velocity_limits(
+            q_start,
+            q_target,
+            nprofile.velocity_limits,
+            safety_factor=self._niel_vel_safety,
+            min_duration_sec=0.35,
+        )
+        effective_duration = max(scaled_duration, min_safe_duration)
+        if max_delta > 0.8:
+            effective_duration = max(effective_duration, 2.4)
+
+        sample_rate_hz = min(self._trajectory_rate_hz, 180.0 / max(0.5, effective_duration))
+        sample_rate_hz = max(15.0, sample_rate_hz)
+        samples = generate_min_jerk_trajectory(
+            q_start,
+            q_target,
+            duration_sec=effective_duration,
+            rate_hz=sample_rate_hz,
+        )
+        check = validate_trajectory_limits(
+            samples,
+            nprofile.joint_limits,
+            nprofile.velocity_limits,
+            joint_names=nprofile.joint_names,
+            require_velocities=True,
+            require_strictly_increasing_time=True,
+        )
+        if not check.valid:
+            return False, f'Generated Niel trajectory failed validation: {check.reason}'
+
+        ros_traj = self._to_ros_trajectory(nprofile.joint_names, samples[1:])
+        ros_traj.header.stamp.sec = 0
+        ros_traj.header.stamp.nanosec = 0
+
+        goal_msg = FollowJointTrajectory.Goal()
+        goal_msg.trajectory = ros_traj
+        goal_msg.goal_time_tolerance.sec = 2
+        goal_msg.goal_time_tolerance.nanosec = 0
+
+        send_fut = runtime.niel_action_client.send_goal_async(goal_msg)
+        accept_deadline = time.monotonic() + 5.0
+        while rclpy.ok() and not send_fut.done() and time.monotonic() < accept_deadline:
+            if self._is_estop_active():
+                return False, 'Aborted: E-Stop active'
+            if goal_handle is not None and goal_handle.is_cancel_requested:
+                return False, 'Canceled by client request'
+            time.sleep(0.02)
+
+        if not send_fut.done():
+            return False, f'{nprofile.action_name} goal acceptance timed out'
+        client_gh = send_fut.result()
+        if client_gh is None or not client_gh.accepted:
+            runtime.niel_arm_ready = False
+            return False, f'{nprofile.action_name} rejected trajectory goal'
+
+        runtime.active_niel_goal_handle = client_gh
+        runtime.last_commanded_positions = q_target
+        res_fut = client_gh.get_result_async()
+        wait_timeout = max(effective_duration * 6.0 + 15.0, 35.0)
+        res_deadline = time.monotonic() + wait_timeout
+
+        try:
+            while rclpy.ok() and not res_fut.done() and time.monotonic() < res_deadline:
+                if self._is_estop_active():
+                    client_gh.cancel_goal_async()
+                    return False, 'Aborted: E-Stop active'
+                if goal_handle is not None and goal_handle.is_cancel_requested:
+                    client_gh.cancel_goal_async()
+                    return False, 'Canceled by client request'
+                time.sleep(0.02)
+        finally:
+            runtime.active_niel_goal_handle = None
+
+        if not res_fut.done():
+            client_gh.cancel_goal_async()
+            runtime.niel_arm_ready = False
+            return False, f'{nprofile.action_name} timed out after {wait_timeout:.1f}s'
+
+        wrapped_res = res_fut.result()
+        if wrapped_res is None or wrapped_res.status != GoalStatus.STATUS_SUCCEEDED:
+            status_code = getattr(wrapped_res, 'status', -1)
+            err_code = getattr(getattr(wrapped_res, 'result', None), 'error_code', -1)
+            err_str = getattr(getattr(wrapped_res, 'result', None), 'error_string', '')
+            if status_code == GoalStatus.STATUS_CANCELED:
+                return False, 'Canceled by client request'
+            runtime.niel_arm_ready = False
+            return (
+                False,
+                f'{nprofile.action_name} failed (status={status_code}, error_code={err_code} {err_str})',
+            )
+
+        # Wait briefly for position servo exp(-K_p*t) settle onto exact grasp/place target
+        if runtime.latest_positions is not None:
+            tight_tol = min(self._joint_convergence_tol, 0.008)
+            settle_deadline = time.monotonic() + 2.0
+            max_err = max(abs(a - b) for a, b in zip(runtime.latest_positions, q_target, strict=True))
+            while rclpy.ok() and max_err > tight_tol and time.monotonic() < settle_deadline:
+                if self._is_estop_active():
+                    return False, 'Aborted: E-Stop active'
+                cur_q = runtime.latest_positions
+                if cur_q is None:
+                    break
+                max_err = max(abs(a - b) for a, b in zip(cur_q, q_target, strict=True))
+                if max_err <= tight_tol:
+                    break
+                time.sleep(0.02)
+            runtime.last_tracking_error_rad = float(max_err)
+
+        return True, ''
+
     def _execute_trajectory_segment(
         self,
         runtime: StationRuntime,
@@ -577,6 +1034,10 @@ class ManipulationStationNode(Node):
         speed_scale: float,
         goal_handle: Any,
     ) -> tuple[bool, str]:
+        if runtime.niel_profile is not None:
+            return self._execute_niel_trajectory_segment(
+                runtime, q_target, nominal_duration_sec, speed_scale, goal_handle
+            )
         q_start, start_err = self._resolve_start_positions(runtime)
         if q_start is None:
             return False, start_err

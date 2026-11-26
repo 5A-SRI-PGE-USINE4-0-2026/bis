@@ -575,17 +575,44 @@ if HAS_RCLPY:
                 10,
                 callback_group=self._cb_group,
             )
+            def _ordered_joints(msg: JointState) -> list[float]:
+                names = list(msg.name)
+                pos = list(msg.position)
+                if len(names) == len(pos) and names:
+                    nmap = dict(zip(names, pos))
+                    for keys in (
+                        ("joint_1", "joint_2", "joint_3", "joint_4", "joint_5", "joint_6"),
+                        ("joint_1_s", "joint_2_l", "joint_3_u", "joint_4_r", "joint_5_b", "joint_6_t"),
+                    ):
+                        if all(k in nmap for k in keys):
+                            return [float(nmap[k]) for k in keys]
+                return [float(v) for v in pos[:6]]
+
             self.create_subscription(
                 JointState,
                 u.get("yaskawa_a_joints", "/yaskawa_hc10dt_1/joint_states"),
-                lambda msg: self.supervisor.ingest_sim_joints("yaskawa_a", list(msg.position)),
+                lambda msg: self.supervisor.ingest_sim_joints("yaskawa_a", _ordered_joints(msg)),
+                sensor_qos,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                JointState,
+                u.get("yaskawa_left_joints", "/yaskawa_LEFT/joint_state_broadcaster/joint_states"),
+                lambda msg: self.supervisor.ingest_sim_joints("yaskawa_a", _ordered_joints(msg)),
                 sensor_qos,
                 callback_group=self._cb_group,
             )
             self.create_subscription(
                 JointState,
                 u.get("yaskawa_b_joints", "/yaskawa_hc10_1/joint_states"),
-                lambda msg: self.supervisor.ingest_sim_joints("yaskawa_b", list(msg.position)),
+                lambda msg: self.supervisor.ingest_sim_joints("yaskawa_b", _ordered_joints(msg)),
+                sensor_qos,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                JointState,
+                u.get("yaskawa_right_joints", "/yaskawa_RIGHT/joint_state_broadcaster/joint_states"),
+                lambda msg: self.supervisor.ingest_sim_joints("yaskawa_b", _ordered_joints(msg)),
                 sensor_qos,
                 callback_group=self._cb_group,
             )

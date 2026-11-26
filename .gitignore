@@ -8,6 +8,7 @@ ros2_ws/log/
 
 # Upstream repo (cloned separately into src/mfja_3rd_floor_gz)
 src/mfja_3rd_floor_gz
+src/third_party_motoros2/
 
 # Node / Vite
 node_modules/

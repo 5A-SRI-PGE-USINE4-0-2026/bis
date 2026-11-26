@@ -163,3 +163,48 @@ def test_tiago_preserves_all_arm_torso_collisions_and_syncs_pal_gripper():
         finally:
             if os.path.exists(sdf_out):
                 os.remove(sdf_out)
+
+
+def test_skip_models_omits_yaskawa_when_using_niel_ros2_control():
+    spawner = _load_spawner_module()
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        robot_cfg = os.path.join(tmp_dir, 'robots.yaml')
+        with open(robot_cfg, 'w', encoding='utf-8') as f:
+            f.write(
+                """robots:
+  - {name: kuka1, model: kuka_kr6r900sixx, x_pose: -10.6, y_pose: -6.0, z_pose: 1.0, yaw: 3.14, enabled: true}
+  - {name: staubli1, model: staubli_tx2_60l, x_pose: -15.1, y_pose: -6.0, z_pose: 1.0, yaw: 1.57, enabled: true}
+  - {name: yaskawa_hc10_1, model: yaskawa_hc10, x_pose: -15.1, y_pose: -3.0, z_pose: 0.62, yaw: 1.57, enabled: true}
+  - {name: yaskawa_hc10dt_1, model: yaskawa_hc10dt, x_pose: -10.4, y_pose: -3.0, z_pose: 0.62, yaw: 1.57, enabled: true}
+  - {name: tiago1, model: tiago_with_arm, x_pose: -12.8, y_pose: -1.2, z_pose: 0.0, yaw: -1.5708, enabled: true}
+"""
+            )
+        from unittest.mock import patch
+
+        called_models = []
+
+        def _fake_materialize(mfja_desc_share, robot_name, model_name):
+            called_models.append((robot_name, model_name))
+            return ('/tmp/fake.sdf', '<robot name="fake"/>')
+
+        with patch.object(spawner, 'materialize_physics_robot_assets', side_effect=_fake_materialize):
+            spawner.build_physics_gazebo_and_robots_actions(
+                world_file_path='/tmp/empty.world',
+                world_entity_name='usine40_room315',
+                robot_config_path=robot_cfg,
+                mfja_desc_share='/tmp/mfja',
+                control_share='/tmp/ctrl',
+                merged_model_path='/tmp',
+                merged_resource_path='/tmp',
+                gz_partition='p',
+                use_sim_time=False,
+                enable_gui=False,
+                start_paused=False,
+                skip_models={'yaskawa_hc10', 'yaskawa_hc10dt'},
+            )
+        assert called_models == [
+            ('kuka1', 'kuka_kr6r900sixx'),
+            ('staubli1', 'staubli_tx2_60l'),
+            ('tiago1', 'tiago'),
+        ]
+

@@ -20,6 +20,20 @@ from usine40_hmi.hmi_state import HmiStateStore, encode_ros_image_to_jpeg, quate
 from usine40_hmi.http_server import CommandResult, HmiCommandCallbacks, HmiHttpServer
 
 
+def _ordered_arm_positions(msg: Any) -> list[float]:
+    names = list(getattr(msg, 'name', []) or [])
+    positions = list(getattr(msg, 'position', []) or [])
+    if len(names) == len(positions) and names:
+        name_map = dict(zip(names, positions))
+        niel_keys = ('joint_1', 'joint_2', 'joint_3', 'joint_4', 'joint_5', 'joint_6')
+        legacy_keys = ('joint_1_s', 'joint_2_l', 'joint_3_u', 'joint_4_r', 'joint_5_b', 'joint_6_t')
+        if all(k in name_map for k in niel_keys):
+            return [float(name_map[k]) for k in niel_keys]
+        if all(k in name_map for k in legacy_keys):
+            return [float(name_map[k]) for k in legacy_keys]
+    return [float(v) for v in positions[:6]]
+
+
 def _resolve_static_dir(configured_dir: str) -> Path:
     if configured_dir:
         candidate = Path(configured_dir).expanduser().resolve()
@@ -170,14 +184,36 @@ def _build_ros_node_class():
             self.create_subscription(
                 JointState,
                 '/yaskawa_hc10dt_1/joint_states',
-                lambda msg: self._state_store.update_robot_joints('poste_a', list(msg.position)),
+                lambda msg: self._state_store.update_robot_joints(
+                    'poste_a', _ordered_arm_positions(msg)
+                ),
+                sensor_qos,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                JointState,
+                '/yaskawa_LEFT/joint_state_broadcaster/joint_states',
+                lambda msg: self._state_store.update_robot_joints(
+                    'poste_a', _ordered_arm_positions(msg)
+                ),
                 sensor_qos,
                 callback_group=self._cb_group,
             )
             self.create_subscription(
                 JointState,
                 '/yaskawa_hc10_1/joint_states',
-                lambda msg: self._state_store.update_robot_joints('poste_b', list(msg.position)),
+                lambda msg: self._state_store.update_robot_joints(
+                    'poste_b', _ordered_arm_positions(msg)
+                ),
+                sensor_qos,
+                callback_group=self._cb_group,
+            )
+            self.create_subscription(
+                JointState,
+                '/yaskawa_RIGHT/joint_state_broadcaster/joint_states',
+                lambda msg: self._state_store.update_robot_joints(
+                    'poste_b', _ordered_arm_positions(msg)
+                ),
                 sensor_qos,
                 callback_group=self._cb_group,
             )

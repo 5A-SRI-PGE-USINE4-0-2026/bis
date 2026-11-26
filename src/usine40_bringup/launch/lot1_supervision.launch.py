@@ -31,6 +31,12 @@ def generate_launch_description() -> LaunchDescription:
             {
                 'use_sim_time': use_sim_time,
                 'world_name': world_name,
+                'poste_a_joint_states_topic': ParameterValue(
+                    LaunchConfiguration('poste_a_joint_states_topic'), value_type=str
+                ),
+                'poste_b_joint_states_topic': ParameterValue(
+                    LaunchConfiguration('poste_b_joint_states_topic'), value_type=str
+                ),
             },
         ],
     )
@@ -45,6 +51,12 @@ def generate_launch_description() -> LaunchDescription:
             {
                 'use_sim_time': use_sim_time,
                 'world_name': world_name,
+                'poste_a_joint_states_topic': ParameterValue(
+                    LaunchConfiguration('poste_a_joint_states_topic'), value_type=str
+                ),
+                'poste_b_joint_states_topic': ParameterValue(
+                    LaunchConfiguration('poste_b_joint_states_topic'), value_type=str
+                ),
             },
         ],
     )
@@ -107,6 +119,16 @@ def generate_launch_description() -> LaunchDescription:
             default_value='false',
             choices=['true', 'false'],
             description='Optionally start the Lot 8 nl_planner_gateway_node alongside Lot 1.',
+        ),
+        DeclareLaunchArgument(
+            'poste_a_joint_states_topic',
+            default_value='/yaskawa_LEFT/joint_state_broadcaster/joint_states',
+            description='JointState topic for Poste A (Yaskawa HC10DT).',
+        ),
+        DeclareLaunchArgument(
+            'poste_b_joint_states_topic',
+            default_value='/yaskawa_RIGHT/joint_state_broadcaster/joint_states',
+            description='JointState topic for Poste B (Yaskawa HC10).',
         ),
         safety_node,
         twin_node,

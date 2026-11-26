@@ -733,8 +733,8 @@
       <pose>0 0 0 0 0 0</pose>
       <link name="carter_gauche_walls_link">
         <collision name="cg_north_wall">
-          <pose>-10.4745 -2.3548 1.2125 0 0 0</pose>
-          <geometry><box><size>1.2450 0.0460 2.4250</size></box></geometry>
+          <pose>-10.4745 -2.3548 0.5500 0 0 0</pose>
+          <geometry><box><size>1.2450 0.0460 1.1000</size></box></geometry>
           <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
         </collision>
         <collision name="cg_ne_wall">
@@ -771,8 +771,8 @@
       <pose>0 0 0 0 0 0</pose>
       <link name="carter_droit_walls_link">
         <collision name="cd_north_wall">
-          <pose>-15.0125 -2.3520 1.2125 0 0 0</pose>
-          <geometry><box><size>1.2450 0.0460 2.4250</size></box></geometry>
+          <pose>-15.0125 -2.3520 0.5500 0 0 0</pose>
+          <geometry><box><size>1.2450 0.0460 1.1000</size></box></geometry>
           <surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction><contact><collide_bitmask>0xffff</collide_bitmask></contact></surface>
         </collision>
         <collision name="cd_nw_wall">

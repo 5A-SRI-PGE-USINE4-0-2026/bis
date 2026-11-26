@@ -506,6 +506,22 @@ class WorkpieceTwinManagerNode(Node):
                     ):
                         tiago_tf = transforms[lo - 1]
                         tiago_idx = lo - 1
+            if tiago_tf is None:
+                # Fallback when yaskawa_LEFT/RIGHT spawn asynchronously (niel_ros2_control),
+                # changing the fixed_idxs bracket: match tiago1 in the Room 315 corridor.
+                for idx, tf_entry in enumerate(transforms):
+                    tp = tf_entry.transform.translation
+                    if not (-17.6 < tp.x < -8.0 and -3.9 < tp.y < 0.2 and abs(tp.z) < 0.08):
+                        continue
+                    is_carter_or_human = (
+                        (abs(tp.x + 14.39) < 0.25 and abs(tp.y + 2.33) < 0.25)
+                        or (abs(tp.x + 13.34) < 0.25 and abs(tp.y + 2.33) < 0.25)
+                        or (abs(tp.x + 12.80) < 0.25 and abs(tp.y - 2.00) < 0.25)
+                    )
+                    if not is_carter_or_human:
+                        tiago_tf = tf_entry
+                        tiago_idx = idx
+                        break
 
         self._last_gt_pub_mono = now
         out_tfs: List[TransformStamped] = []
@@ -556,12 +572,14 @@ class WorkpieceTwinManagerNode(Node):
                         tp = tf_entry.transform.translation
                         if tp.x > -5.0 or tp.z < 0.25 or tp.z > 3.5:
                             continue
-                        # Exclude fixed robot bases
+                        # Exclude fixed robot bases and standalone Niel gripper anchors
                         if (
                             (abs(tp.x + 10.4366) < 0.08 and abs(tp.y + 3.0) < 0.08 and abs(tp.z - 0.62) < 0.08)
                             or (abs(tp.x + 15.1622) < 0.08 and abs(tp.y + 3.0) < 0.08 and abs(tp.z - 0.62) < 0.08)
                             or (abs(tp.x + 15.1622) < 0.08 and abs(tp.y + 6.0) < 0.08 and abs(tp.z - 1.0) < 0.08)
                             or (abs(tp.x + 10.6366) < 0.08 and abs(tp.y + 6.0) < 0.08 and abs(tp.z - 1.0) < 0.08)
+                            or (abs(tp.x + 10.5981) < 0.08 and abs(tp.y + 2.3299) < 0.08 and abs(tp.z - 1.5950) < 0.08)
+                            or (abs(tp.x + 15.3242) < 0.08 and abs(tp.y + 2.9999) < 0.08 and abs(tp.z - 0.9650) < 0.08)
                         ):
                             continue
                         # Exclude Montrac shuttle root models (z == 0.8393, y < -3.5)

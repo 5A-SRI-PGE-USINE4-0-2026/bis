@@ -1,0 +1,3 @@
+# Preserve upstream byte-for-byte integrity of Niel's unmodified PGE controller packages
+src/PGE/** -text
+*.sh text eol=lf

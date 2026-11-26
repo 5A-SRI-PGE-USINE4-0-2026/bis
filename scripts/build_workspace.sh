@@ -46,16 +46,22 @@ else
     INTERFACE_TARGETS=("mfja_rail_interfaces" "${INTERFACE_TARGETS[@]}")
     TOP_TARGETS=("mfja_3rd_floor_bringup" "${TOP_TARGETS[@]}")
   fi
+  if [[ -d "${WS_DIR}/src/PGE/yaskawa" ]]; then
+    TOP_TARGETS+=("mfja_yaskawa")
+  fi
+  if [[ -d "${WS_DIR}/src/third_party_motoros2/yaskawa-global/motoros2_interfaces" ]]; then
+    INTERFACE_TARGETS+=("motoros2_interfaces" "industrial_msgs")
+  fi
   if [[ -d "${WS_DIR}/ros2_ws/src/mfja_orchestrator" ]]; then
     TOP_TARGETS+=("mfja_orchestrator")
   fi
 
   # Build interface packages first to ensure clean message/action codegen,
-  # then build the remaining upstream + usine40_* + mfja_orchestrator packages.
+  # then build the remaining upstream + usine40_* + Niel mfja_yaskawa + mfja_orchestrator packages.
   colcon build \
     --base-paths "${BASE_PATHS[@]}" \
     --symlink-install \
-    --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3 \
+    --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3 -DBUILD_TESTING=OFF \
     --packages-up-to "${INTERFACE_TARGETS[@]}"
 
   set +u
