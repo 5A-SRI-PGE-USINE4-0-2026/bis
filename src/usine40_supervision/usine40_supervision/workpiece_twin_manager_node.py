@@ -25,7 +25,7 @@ from ament_index_python.packages import PackageNotFoundError, get_package_share_
 from geometry_msgs.msg import PoseStamped, TransformStamped
 from mfja_rail_interfaces.msg import ShuttleState
 import rclpy
-from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -131,6 +131,8 @@ class WorkpieceTwinManagerNode(Node):
     def __init__(self) -> None:
         super().__init__('workpiece_twin_manager_node')
         self._cb_group = ReentrantCallbackGroup()
+        self._srv_cb_group = MutuallyExclusiveCallbackGroup()
+        self._dyn_cb_group = MutuallyExclusiveCallbackGroup()
         self._lock = threading.RLock()
 
         # Core parameters
@@ -234,12 +236,12 @@ class WorkpieceTwinManagerNode(Node):
         sensor_qos = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
             history=HistoryPolicy.KEEP_LAST,
-            depth=5,
+            depth=1,
         )
         dyn_pose_qos = QoSProfile(
-            reliability=ReliabilityPolicy.RELIABLE,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
             history=HistoryPolicy.KEEP_LAST,
-            depth=2,
+            depth=1,
         )
 
         # Subscriptions
@@ -248,7 +250,7 @@ class WorkpieceTwinManagerNode(Node):
             str(self.get_parameter('raw_dynamic_poses_topic').value),
             self._on_raw_dynamic_poses,
             dyn_pose_qos,
-            callback_group=self._cb_group,
+            callback_group=self._dyn_cb_group,
         )
         self.create_subscription(
             PoseStamped,
@@ -314,12 +316,12 @@ class WorkpieceTwinManagerNode(Node):
             callback_group=self._cb_group,
         )
 
-        # Management service
+        # Management service (isolated callback group so high-rate pose streams never starve RPCs)
         self.create_service(
             AttachWorkpiece,
             '/usine40/workpieces/manage',
             self._on_manage,
-            callback_group=self._cb_group,
+            callback_group=self._srv_cb_group,
         )
 
         # 30 Hz telemetry publish timer (strictly read-only: zero SetEntityPose!)
@@ -595,18 +597,26 @@ class WorkpieceTwinManagerNode(Node):
                 self._engine.update_tiago_pose(p.x, p.y, p.z, yaw)
 
     def _on_poste_a_joints(self, msg: JointState) -> None:
+        if self._spawned_entities:
+            return
         with self._lock:
             self._engine.update_poste_a_joints(msg.name, msg.position)
 
     def _on_poste_b_joints(self, msg: JointState) -> None:
+        if self._spawned_entities:
+            return
         with self._lock:
             self._engine.update_poste_b_joints(msg.name, msg.position)
 
     def _on_staubli_joints(self, msg: JointState) -> None:
+        if self._spawned_entities:
+            return
         with self._lock:
             self._engine.update_staubli_joints(msg.name, msg.position)
 
     def _on_tiago_joints(self, msg: JointState) -> None:
+        if self._spawned_entities:
+            return
         with self._lock:
             self._engine.update_tiago_joints(msg.name, msg.position)
 

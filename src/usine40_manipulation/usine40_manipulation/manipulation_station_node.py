@@ -96,6 +96,7 @@ class ManipulationStationNode(Node):
         self.declare_parameter('strict_joint_convergence', False)
         self.declare_parameter('status_publish_rate_hz', 2.0)
         self.declare_parameter('gripper_publish_repeats', 3)
+        self.declare_parameter('min_gripper_wait_sec', 0.0)
         self.declare_parameter('safety_authorize_service', '/usine40/safety/authorize')
         self.declare_parameter('safety_status_topic', '/usine40/safety/status')
         self.declare_parameter('workpiece_manage_service', '/usine40/workpieces/manage')
@@ -135,6 +136,9 @@ class ManipulationStationNode(Node):
         )
         self._gripper_repeats = max(
             1, int(self.get_parameter('gripper_publish_repeats').value)
+        )
+        self._min_gripper_wait_sec = max(
+            0.0, float(self.get_parameter('min_gripper_wait_sec').value)
         )
 
         self._cb_group = ReentrantCallbackGroup()
@@ -561,7 +565,8 @@ class ManipulationStationNode(Node):
                 time.sleep(0.05)
 
         return self._wait_duration(
-            runtime.config.gripper.actuation_wait_sec, goal_handle=goal_handle
+            max(float(runtime.config.gripper.actuation_wait_sec), self._min_gripper_wait_sec),
+            goal_handle=goal_handle,
         )
 
     def _execute_trajectory_segment(

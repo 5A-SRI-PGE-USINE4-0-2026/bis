@@ -616,13 +616,6 @@ def _write_robot_bridge_yaml(robot_name: str, world_entity_name: str, model_name
                     'gz_type_name': 'gz.msgs.Odometry',
                     'direction': 'GZ_TO_ROS',
                 },
-                {
-                    'ros_topic_name': f'/{robot_name}/tf',
-                    'gz_topic_name': f'/model/{robot_name}/tf',
-                    'ros_type_name': 'tf2_msgs/msg/TFMessage',
-                    'gz_type_name': 'gz.msgs.Pose_V',
-                    'direction': 'GZ_TO_ROS',
-                },
             ]
         )
     out_path = os.path.join(

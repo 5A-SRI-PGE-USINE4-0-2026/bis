@@ -33,7 +33,13 @@ def generate_launch_description() -> LaunchDescription:
                 'controller.dock_pos_tol': 0.004,
                 'controller.dock_yaw_tol': 0.005,
                 'carry_offset': [0.580, 0.0, 0.920],
-                'gripper_open_pos': 0.064,
+                'gripper_open_pos': 0.066,
+                'gripper_close_wait_sec': 0.75,
+                'gripper_open_wait_sec': 0.65,
+                'joint_prismatic_tol_m': 0.005,
+                'joint_revolute_tol_rad': 0.035,
+                'joint_converge_timeout_sec': 7.0,
+                'arm_motion_duration_sec': 1.30,
                 # Center 10mm jaw pads at +10mm inside the [0..24mm] T-neck (+5mm above 96mm base
                 # shoulders and -9mm below 50mm cap) on both 0.720m (Stock/Exp) and 0.6324m (Poste A/B) tables
                 'postures.grasp_stock_exp': [
@@ -60,10 +66,10 @@ def generate_launch_description() -> LaunchDescription:
                     0.00,
                     -0.45,
                 ],
-                # Release 3mm cleanly above table slabs so DART contact never twists part yaw
-                # before jaws open (settles flat under -9.8 m/s^2 gravity at ~0.0 deg yaw error)
+                # Release 8mm cleanly above table slabs (> 5mm torso tolerance) so DART contact
+                # never twists part yaw before jaws open (settles flat under -9.8 m/s^2 at ~0.0 deg)
                 'postures.place_stock_exp': [
-                    0.1560,
+                    0.1610,
                     0.7696,
                     0.9281,
                     -1.3213,
@@ -75,7 +81,7 @@ def generate_launch_description() -> LaunchDescription:
                     -0.45,
                 ],
                 'postures.place_poste_ab': [
-                    0.0685,
+                    0.0735,
                     0.7696,
                     0.9281,
                     -1.3213,
@@ -107,7 +113,7 @@ def generate_launch_description() -> LaunchDescription:
                     0.7696,
                     1.0600,
                     -1.3213,
-                    2.3200,
+                    2.2900,
                     0.9125,
                     -1.2513,
                     -0.8711,

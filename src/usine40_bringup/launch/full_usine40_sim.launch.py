@@ -31,6 +31,7 @@ from launch.actions import (
     LogInfo,
     OpaqueFunction,
     SetEnvironmentVariable,
+    SetLaunchConfiguration,
     TimerAction,
 )
 from launch.conditions import IfCondition
@@ -357,8 +358,15 @@ if __name__ == '__main__':
                 '<uri>model://room_315</uri>',
                 '<uri>model://room_315_visual_only</uri>',
             )
-            # Use 200 Hz DART physics step (~1.00x RTF) for crisp rigid-body finger contact and 4 Hz 640x480 ZED 2 QC
-            src_xml = src_xml.replace('<update_rate>10</update_rate>', '<update_rate>4</update_rate>')
+            # Throttle SceneBroadcaster dynamic_pose/info from 200 Hz physics rate to 20 Hz
+            src_xml = re.sub(
+                r'(<plugin\s+filename="gz-sim-scene-broadcaster-system"\s+name="gz::sim::systems::SceneBroadcaster"\s*>)',
+                r'\1\n      <state_hertz>20</state_hertz>',
+                src_xml,
+                count=1,
+            )
+            # Use 200 Hz DART physics step (~1.00x RTF) for crisp rigid-body finger contact and 3 Hz 640x480 ZED 2 QC
+            src_xml = src_xml.replace('<update_rate>10</update_rate>', '<update_rate>3</update_rate>')
             # Center ZED 2 Poste A over both poste_a_fixture (-10.85,-2.95) and central-bay handoff (-11.08,-2.98)
             src_xml = src_xml.replace(
                 '<pose>-10.65 -2.95 1.75 0 1.5708 0</pose>',
@@ -487,31 +495,45 @@ if __name__ == '__main__':
             TimerAction(
                 period=4.5,
                 actions=[
-                    IncludeLaunchDescription(
-                        PythonLaunchDescriptionSource(
-                            os.path.join(
-                                control_share,
-                                'launch',
-                                'room_315_dual_kinematic_shuttles.launch.py',
-                            )
-                        ),
-                        launch_arguments={
-                            'gazebo_world_name': 'usine40_joint_driven',
-                            'gazebo_set_pose_rate_hz': '60.0',
-                            'visual_debug_colors': 'false',
-                            'show_device_markers': 'false',
-                            'enable_payload_visuals': 'false',
-                            'use_sim_time': use_sim_time,
-                            'right_shuttle_count': LaunchConfiguration(
-                                'room315_right_shuttle_count'
+                    GroupAction(
+                        scoped=True,
+                        actions=[
+                            SetLaunchConfiguration('use_sim_time', 'false'),
+                            IncludeLaunchDescription(
+                                PythonLaunchDescriptionSource(
+                                    os.path.join(
+                                        control_share,
+                                        'launch',
+                                        'room_315_dual_kinematic_shuttles.launch.py',
+                                    )
+                                ),
+                                launch_arguments={
+                                    'gazebo_world_name': 'usine40_joint_driven',
+                                    'gazebo_set_pose_rate_hz': '60.0',
+                                    'visual_debug_colors': 'false',
+                                    'show_device_markers': 'false',
+                                    'enable_payload_visuals': 'false',
+                                    'use_sim_time': 'false',
+                                    'right_shuttle_count': LaunchConfiguration(
+                                        'room315_right_shuttle_count'
+                                    ),
+                                    'left_shuttle_count': LaunchConfiguration(
+                                        'room315_left_shuttle_count'
+                                    ),
+                                    'right_start_slot': LaunchConfiguration(
+                                        'room315_right_start_slot'
+                                    ),
+                                    'left_start_slot': LaunchConfiguration(
+                                        'room315_left_start_slot'
+                                    ),
+                                    'start_enabled': LaunchConfiguration(
+                                        'room315_shuttles_start_enabled'
+                                    ),
+                                    'enable_right': 'true',
+                                    'enable_left': 'true',
+                                }.items(),
                             ),
-                            'left_shuttle_count': LaunchConfiguration('room315_left_shuttle_count'),
-                            'right_start_slot': LaunchConfiguration('room315_right_start_slot'),
-                            'left_start_slot': LaunchConfiguration('room315_left_start_slot'),
-                            'start_enabled': LaunchConfiguration('room315_shuttles_start_enabled'),
-                            'enable_right': 'true',
-                            'enable_left': 'true',
-                        }.items(),
+                        ],
                     ),
                 ],
             )
@@ -522,22 +544,28 @@ if __name__ == '__main__':
             TimerAction(
                 period=5.5,
                 actions=[
-                    IncludeLaunchDescription(
-                        PythonLaunchDescriptionSource(
-                            os.path.join(
-                                control_share,
-                                'launch',
-                                'room_315_perception_and_safety.launch.py',
-                            )
-                        ),
-                        launch_arguments={
-                            'use_sim_time': use_sim_time,
-                            'enable_camera_bridge': LaunchConfiguration(
-                                'enable_rail_camera_bridge'
+                    GroupAction(
+                        scoped=True,
+                        actions=[
+                            SetLaunchConfiguration('use_sim_time', 'false'),
+                            IncludeLaunchDescription(
+                                PythonLaunchDescriptionSource(
+                                    os.path.join(
+                                        control_share,
+                                        'launch',
+                                        'room_315_perception_and_safety.launch.py',
+                                    )
+                                ),
+                                launch_arguments={
+                                    'use_sim_time': 'false',
+                                    'enable_camera_bridge': LaunchConfiguration(
+                                        'enable_rail_camera_bridge'
+                                    ),
+                                    'enable_supervisor': 'true',
+                                    'enable_dataset_recorder': 'false',
+                                }.items(),
                             ),
-                            'enable_supervisor': 'true',
-                            'enable_dataset_recorder': 'false',
-                        }.items(),
+                        ],
                     ),
                 ],
             )
@@ -548,6 +576,8 @@ if __name__ == '__main__':
     l7_l8_delay = 8.5 if enable_gazebo else 2.0
 
     # Stage 4: Lot 1 Supervision (Safety, Twin, PlanSys2 Orchestrator) + Lot 2 ZED 2 Perception
+    # Note: All rclpy Python nodes run with use_sim_time='false' to avoid the ROS 2 Jazzy
+    # MultiThreadedExecutor + ROSClock waitset busy-spin bug (~100% CPU per Python node).
     actions.append(
         TimerAction(
             period=l1_l2_delay,
@@ -555,12 +585,13 @@ if __name__ == '__main__':
                 GroupAction(
                     scoped=True,
                     actions=[
+                        SetLaunchConfiguration('use_sim_time', 'false'),
                         IncludeLaunchDescription(
                             PythonLaunchDescriptionSource(
                                 os.path.join(bringup_share, 'launch', 'lot1_supervision.launch.py')
                             ),
                             launch_arguments={
-                                'use_sim_time': use_sim_time,
+                                'use_sim_time': 'false',
                                 'world_name': world_entity_name,
                                 'enable_l8': 'false',
                             }.items(),
@@ -570,12 +601,13 @@ if __name__ == '__main__':
                 GroupAction(
                     scoped=True,
                     actions=[
+                        SetLaunchConfiguration('use_sim_time', 'false'),
                         IncludeLaunchDescription(
                             PythonLaunchDescriptionSource(
                                 os.path.join(bringup_share, 'launch', 'lot2_perception_zed2.launch.py')
                             ),
                             launch_arguments={
-                                'use_sim_time': use_sim_time,
+                                'use_sim_time': 'false',
                                 'enable_gz_bridge': 'true' if enable_gazebo else 'false',
                                 'allow_synthetic_fallback': LaunchConfiguration('allow_synthetic_fallback'),
                             }.items(),
@@ -594,6 +626,7 @@ if __name__ == '__main__':
                 GroupAction(
                     scoped=True,
                     actions=[
+                        SetLaunchConfiguration('use_sim_time', 'false'),
                         IncludeLaunchDescription(
                             PythonLaunchDescriptionSource(
                                 os.path.join(
@@ -602,7 +635,7 @@ if __name__ == '__main__':
                             ),
                             launch_arguments={
                                 'station_id': 'all',
-                                'use_sim_time': use_sim_time,
+                                'use_sim_time': 'false',
                                 'enable_ros1_bridge_adapter': LaunchConfiguration(
                                     'enable_ros1_bridge_adapter'
                                 ),
@@ -613,6 +646,7 @@ if __name__ == '__main__':
                 GroupAction(
                     scoped=True,
                     actions=[
+                        SetLaunchConfiguration('use_sim_time', 'false'),
                         IncludeLaunchDescription(
                             PythonLaunchDescriptionSource(
                                 os.path.join(
@@ -620,7 +654,7 @@ if __name__ == '__main__':
                                 )
                             ),
                             launch_arguments={
-                                'use_sim_time': use_sim_time,
+                                'use_sim_time': 'false',
                                 'world_name': world_entity_name,
                             }.items(),
                         ),
@@ -629,12 +663,13 @@ if __name__ == '__main__':
                 GroupAction(
                     scoped=True,
                     actions=[
+                        SetLaunchConfiguration('use_sim_time', 'false'),
                         IncludeLaunchDescription(
                             PythonLaunchDescriptionSource(
                                 os.path.join(bringup_share, 'launch', 'lot5_tiago_logistics.launch.py')
                             ),
                             launch_arguments={
-                                'use_sim_time': use_sim_time,
+                                'use_sim_time': 'false',
                             }.items(),
                         ),
                     ],
@@ -652,6 +687,7 @@ if __name__ == '__main__':
                     scoped=True,
                     condition=IfCondition(LaunchConfiguration('enable_hmi')),
                     actions=[
+                        SetLaunchConfiguration('use_sim_time', 'false'),
                         IncludeLaunchDescription(
                             PythonLaunchDescriptionSource(
                                 os.path.join(bringup_share, 'launch', 'lot7_hmi_dashboard.launch.py')
@@ -672,12 +708,13 @@ if __name__ == '__main__':
                     scoped=True,
                     condition=IfCondition(LaunchConfiguration('enable_l8')),
                     actions=[
+                        SetLaunchConfiguration('use_sim_time', 'false'),
                         IncludeLaunchDescription(
                             PythonLaunchDescriptionSource(
                                 os.path.join(bringup_share, 'launch', 'lot8_nl_plansys2.launch.py')
                             ),
                             launch_arguments={
-                                'use_sim_time': use_sim_time,
+                                'use_sim_time': 'false',
                                 'world_name': world_entity_name,
                             }.items(),
                         ),

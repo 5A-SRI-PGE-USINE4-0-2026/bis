@@ -36,6 +36,8 @@ def generate_launch_description() -> LaunchDescription:
                 'require_joint_state_feedback': ParameterValue(
                     LaunchConfiguration('require_joint_state_feedback'), value_type=bool
                 ),
+                'joint_settle_timeout_sec': 8.0,
+                'min_gripper_wait_sec': 0.70,
             }
         ],
     )

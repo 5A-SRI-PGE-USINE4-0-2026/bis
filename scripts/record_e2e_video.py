@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Record a synchronized 1920x1080 H.264 MP4 E2E video of Usine 4.0 Salle 315 (Live IHM + Live Sim).
 
-Simultaneously captures and composites:
-  - Left half  (960x988) : Live Playwright Chromium capture of the React IHM
-                           (http://localhost:8080/ihm/ connected over ws://localhost:9090)
-  - Right top  (934x568) : Live Gazebo Harmonic 3D Ogre2 overview camera of Salle 315
-                           (showing Zone A, open TIAGo corridor with NO A-B conveyor, and Zone B)
-  - Right mid  (2x462x320): Live ZED 2 Poste A & Poste B OpenCV Vision QC HUD streams
-  - Header & Footer bars : Storyboard phase banner, ISO/TS 15066 & E-Stop safety badge,
-                           and real-time ROS 2 KPIs / Workpiece twin / TIAGo telemetry.
+Simultaneously captures and composites in a strict-minimum ISA-101 graphite layout (#141517):
+  - Top bar    (1920x36)  : Single slim 36px graphite header ('Salle 315 · IHM' | phase | 'Gazebo 3D · ZED 2' + safety LED)
+  - Left half  (960x1044) : Live Playwright Chromium 1:1 capture of the strict-minimum React IHM
+                            (http://localhost:8080/ihm/ connected over ws://localhost:9090)
+  - Right top  (944x684)  : Live Gazebo Harmonic 3D Ogre2 overview camera of Salle 315
+                            (1:1 mirror with the CAD synoptic: KUKA/Staubli top, Montrac DZI1..4 mid,
+                            PAL TIAGo central bay with zero A-B conveyor, Stock/Expedition bottom)
+  - Right bot  (2x468x344): Live ZED 2 Poste A & Poste B OpenCV Vision QC streams
 
-Supports both automated full-use-case choreography (--drive-storyboard, default) and passive
-external stop-file recording (--passive --stop-file /tmp/stop_usine40_rec).
+Supports both automated full-use-case choreography (default) and passive external stop-file
+recording (--passive --stop-file /tmp/stop_usine40_rec).
 """
 
 from __future__ import annotations
@@ -19,8 +19,10 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -28,6 +30,7 @@ import cv2
 import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped
+from PIL import Image as PilImage, ImageDraw, ImageFont
 from rclpy.action import ActionClient
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -36,6 +39,41 @@ from ros_gz_interfaces.srv import DeleteEntity, SpawnEntity
 from sensor_msgs.msg import Image
 from usine40_interfaces.action import TiagoTransport
 from usine40_interfaces.msg import CellKpi, SafetyStatus, StationStatus, WorkpieceState
+
+
+def _load_ui_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = (
+        [
+            '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf',
+            '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+        ]
+        if bold
+        else [
+            '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
+            '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+        ]
+    )
+    for path in candidates:
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _load_mono_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for path in (
+        '/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf',
+        '/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf',
+        '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
+    ):
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                pass
+    return _load_ui_font(size, bold=True)
 
 
 def _rpy_to_quat(roll: float, pitch: float, yaw: float) -> tuple[float, float, float, float]:
@@ -99,6 +137,28 @@ def _decode_image(msg: Image) -> np.ndarray | None:
     return None
 
 
+def _fit_cover_bgr(img: np.ndarray, dst_w: int, dst_h: int) -> np.ndarray:
+    """Resize preserving aspect ratio via subtle center-crop if aspect differs slightly."""
+    src_h, src_w = img.shape[:2]
+    if src_w <= 0 or src_h <= 0:
+        return np.zeros((dst_h, dst_w, 3), dtype=np.uint8)
+    src_ar = src_w / float(src_h)
+    dst_ar = dst_w / float(dst_h)
+    if abs(src_ar - dst_ar) < 0.025:
+        interp = cv2.INTER_AREA if src_w >= dst_w else cv2.INTER_LINEAR
+        return cv2.resize(img, (dst_w, dst_h), interpolation=interp)
+    if src_ar > dst_ar:
+        crop_w = max(1, int(round(src_h * dst_ar)))
+        x0 = (src_w - crop_w) // 2
+        cropped = img[:, x0 : x0 + crop_w]
+    else:
+        crop_h = max(1, int(round(src_w / dst_ar)))
+        y0 = (src_h - crop_h) // 2
+        cropped = img[y0 : y0 + crop_h, :]
+    interp = cv2.INTER_AREA if cropped.shape[1] >= dst_w else cv2.INTER_LINEAR
+    return cv2.resize(cropped, (dst_w, dst_h), interpolation=interp)
+
+
 class VideoRecorderNode(Node):
     """ROS 2 subscriber & Gazebo camera spawner feeding the 1920x1080 compositor."""
 
@@ -111,6 +171,10 @@ class VideoRecorderNode(Node):
         self._lock = threading.Lock()
         self._cam_pose = cam_pose
         self._cam_hfov = cam_hfov
+
+        self._font_brand = _load_ui_font(13, bold=True)
+        self._font_phase = _load_ui_font(13, bold=False)
+        self._font_mono = _load_mono_font(11)
 
         self.overview_bgr: np.ndarray | None = None
         self.zed_a_bgr: np.ndarray | None = None
@@ -238,196 +302,124 @@ class VideoRecorderNode(Node):
         time.sleep(0.6)
         return bool(fut.done() and fut.result() is not None and fut.result().success)
 
+    def _render_top_bar_bgr(
+        self,
+        phase_banner: str,
+        saf: SafetyStatus | None,
+        kpi: CellKpi | None,
+    ) -> np.ndarray:
+        """Render slim 36px ISA-101 graphite top header (#1b1c1f + 1px #2e3136 hairline)."""
+        bar = PilImage.new('RGB', (1920, 36), (27, 28, 31))
+        draw = ImageDraw.Draw(bar)
+
+        # Bottom structural 1px hairline (#2e3136) + center column divider at x=960
+        draw.line([(0, 35), (1919, 35)], fill=(46, 49, 54), width=1)
+        draw.line([(960, 0), (960, 35)], fill=(46, 49, 54), width=1)
+
+        # Left label: 'Salle 315 · IHM' + compact batch counter
+        left_title = 'Salle 315 · IHM'
+        draw.text((14, 10), left_title, font=self._font_brand, fill=(228, 230, 235))
+        if kpi is not None and kpi.target_quantity > 0:
+            lot_tag = f'{kpi.parts_completed}/{kpi.target_quantity} pcs'
+            draw.rectangle([136, 8, 198, 27], fill=(34, 36, 40), outline=(58, 62, 69), width=1)
+            draw.text((144, 11), lot_tag, font=self._font_mono, fill=(178, 184, 194))
+
+        # Center concise phase label (anchored cleanly in middle / left-of-divider or centered)
+        bbox = draw.textbbox((0, 0), phase_banner, font=self._font_phase)
+        tw = bbox[2] - bbox[0]
+        cx = max(215, min(944 - tw, 580 - tw // 2))
+        draw.text((cx, 10), phase_banner, font=self._font_phase, fill=(212, 216, 224))
+
+        # Right pane title: 'Gazebo 3D · ZED 2'
+        draw.text((974, 10), 'Gazebo 3D · ZED 2', font=self._font_brand, fill=(228, 230, 235))
+
+        # Compact sharp ISA-101 rectangular safety tag on top-right (6x6 LED, 0 rounded pills)
+        if saf is not None and saf.estop_active:
+            led_rgb = (239, 68, 68)
+            border_rgb = (185, 28, 28)
+            bg_rgb = (48, 22, 24)
+            txt_rgb = (252, 165, 165)
+            saf_txt = 'E-STOP VERROUILLÉ'
+        elif saf is not None and (saf.human_in_collab_zone or saf.tiago_speed_scale < 1.0):
+            led_rgb = (245, 158, 11)
+            border_rgb = (180, 110, 12)
+            bg_rgb = (46, 35, 18)
+            txt_rgb = (253, 211, 106)
+            if saf.tiago_speed_scale <= 0.0:
+                saf_txt = f'ISO 15066 ARRÊT · {saf.human_distance_m:.2f} m'
+            else:
+                saf_txt = (
+                    f'ISO 15066 · {saf.human_distance_m:.2f} m · '
+                    f'{saf.tiago_speed_scale * 100:.0f}%'
+                )
+        else:
+            dist_m = saf.human_distance_m if saf is not None else 3.20
+            led_rgb = (34, 197, 94)
+            border_rgb = (46, 88, 60)
+            bg_rgb = (26, 36, 30)
+            txt_rgb = (168, 230, 188)
+            saf_txt = f'NOMINAL · {dist_m:.2f} m'
+
+        sb = draw.textbbox((0, 0), saf_txt, font=self._font_mono)
+        sw = (sb[2] - sb[0]) + 26
+        x1 = 1910
+        x0 = x1 - sw
+        draw.rectangle([x0, 7, x1, 28], fill=bg_rgb, outline=border_rgb, width=1)
+        draw.rectangle([x0 + 8, 15, x0 + 13, 20], fill=led_rgb)
+        draw.text((x0 + 19, 11), saf_txt, font=self._font_mono, fill=txt_rgb)
+
+        arr_rgb = np.asarray(bar, dtype=np.uint8)
+        return cv2.cvtColor(arr_rgb, cv2.COLOR_RGB2BGR)
+
     def render_composite_1080p(
         self,
         ihm_bgr: np.ndarray | None,
         phase_banner: str,
         elapsed_wall: float,
     ) -> np.ndarray:
-        canvas = np.full((1080, 1920, 3), (18, 22, 30), dtype=np.uint8)
-        font = cv2.FONT_HERSHEY_SIMPLEX
+        del elapsed_wall
+        # Pure achromatic neutral graphite (#141517 -> BGR 23, 21, 20)
+        canvas = np.full((1080, 1920, 3), (23, 21, 20), dtype=np.uint8)
+        hairline = (54, 49, 46)  # #2e3136
 
-        ov, za, zb, kpi, saf, wp, tiago_xy = self.snapshot_state()
+        ov, za, zb, kpi, saf, _, _ = self.snapshot_state()
 
-        # 1. Unified Top Header Bar (y=0..52)
-        cv2.rectangle(canvas, (0, 0), (1920, 52), (12, 16, 23), -1)
-        cv2.line(canvas, (0, 52), (1920, 52), (52, 68, 92), 1)
-        cv2.putText(
-            canvas,
-            'UPSSITECH SRI  |  USINE 4.0 SALLE 315 MFJA  |  IHM REACT + SIMULATION ROS 2 / GAZEBO',
-            (16, 33),
-            font,
-            0.56,
-            (235, 242, 252),
-            2,
-            cv2.LINE_AA,
-        )
+        # 1. Slim 36px Top Bar (y=0..36)
+        canvas[0:36, 0:1920] = self._render_top_bar_bgr(phase_banner, saf, kpi)
 
-        # Phase Callout Pill (x=978..1566, y=9..43)
-        cv2.rectangle(canvas, (978, 9), (1566, 43), (38, 62, 102), -1)
-        cv2.rectangle(canvas, (978, 9), (1566, 43), (78, 128, 205), 1)
-        cv2.putText(
-            canvas,
-            phase_banner[:66],
-            (990, 31),
-            font,
-            0.44,
-            (225, 240, 255),
-            1,
-            cv2.LINE_AA,
-        )
-
-        # Safety Badge Top-Right (x=1578..1910, y=9..43)
-        if saf is not None and saf.estop_active:
-            badge_col, badge_txt = (36, 36, 215), 'E-STOP ACTIVE (LATCHED)'
-        elif saf is not None and (saf.human_in_collab_zone or saf.tiago_speed_scale < 1.0):
-            if saf.tiago_speed_scale <= 0.0:
-                badge_col = (28, 105, 235)
-                badge_txt = f'ISO 15066 STOP ({saf.human_distance_m:.2f}m)'
+        # 2. Left Half (960x1044 at x=0..960, y=36..1080): Live React IHM
+        if ihm_bgr is not None:
+            if ihm_bgr.shape[1] == 960 and ihm_bgr.shape[0] == 1044:
+                canvas[36:1080, 0:960] = ihm_bgr
             else:
-                badge_col = (22, 148, 225)
-                badge_txt = (
-                    f'ISO 15066 ZONE ({saf.human_distance_m:.2f}m | '
-                    f'{saf.tiago_speed_scale * 100:.0f}%)'
+                canvas[36:1080, 0:960] = cv2.resize(
+                    ihm_bgr, (960, 1044), interpolation=cv2.INTER_AREA
                 )
         else:
-            dist_txt = f'{saf.human_distance_m:.2f}m' if saf is not None else '3.20m'
-            badge_col, badge_txt = (38, 148, 64), f'CELL SAFE  |  HUMAN {dist_txt}'
+            cv2.rectangle(canvas, (0, 36), (960, 1080), (27, 28, 31), -1)
 
-        cv2.rectangle(canvas, (1578, 9), (1910, 43), badge_col, -1)
-        cv2.putText(
-            canvas, badge_txt[:34], (1590, 31), font, 0.46, (255, 255, 255), 2, cv2.LINE_AA
-        )
+        # Vertical 1px structural divider between Left IHM (0..960) and Right Sim (960..1920)
+        cv2.line(canvas, (960, 36), (960, 1079), hairline, 1)
 
-        # 2. Left Half: Live React IHM (x=8..968, subheader y=60..84, viewport y=84..1072 -> 960x988)
-        cv2.rectangle(canvas, (8, 60), (968, 84), (22, 29, 40), -1)
-        cv2.putText(
-            canvas,
-            'IHM SUPERVISION WEB LIVE  |  http://localhost:8080/ihm/  <->  ws://localhost:9090',
-            (18, 77),
-            font,
-            0.44,
-            (130, 215, 255),
-            1,
-            cv2.LINE_AA,
-        )
-        if ihm_bgr is not None:
-            ihm_res = cv2.resize(ihm_bgr, (960, 988), interpolation=cv2.INTER_AREA)
-            canvas[84:1072, 8:968] = ihm_res
-        else:
-            cv2.rectangle(canvas, (8, 84), (968, 1072), (28, 34, 44), -1)
-            cv2.putText(
-                canvas,
-                'Connecting to React IHM (http://localhost:8080/ihm/)...',
-                (185, 560),
-                font,
-                0.62,
-                (175, 190, 210),
-                2,
-                cv2.LINE_AA,
-            )
-        cv2.rectangle(canvas, (8, 60), (968, 1072), (66, 86, 116), 1)
-
-        # 3. Right Top: Live Gazebo Harmonic 3D Salle 315 Overview (x=978..1912, y=60..652)
-        cv2.rectangle(canvas, (978, 60), (1912, 84), (22, 29, 40), -1)
-        cv2.putText(
-            canvas,
-            'GAZEBO HARMONIC 3D LIVE  |  SALLE 315 MFJA (AUCUN CONVOYEUR A-B | TIAGO EXCLUSIF)',
-            (988, 77),
-            font,
-            0.43,
-            (115, 232, 148),
-            1,
-            cv2.LINE_AA,
-        )
+        # 3. Right Top (944x684 at x=968..1912, y=42..726): Live Gazebo Harmonic 3D Salle 315
         if ov is not None:
-            ov_res = cv2.resize(ov, (934, 568), interpolation=cv2.INTER_AREA)
-            canvas[84:652, 978:1912] = ov_res
+            canvas[42:726, 968:1912] = _fit_cover_bgr(ov, 944, 684)
         else:
-            cv2.rectangle(canvas, (978, 84), (1912, 652), (28, 34, 44), -1)
-            cv2.putText(
-                canvas,
-                'Waiting for Gazebo 3D Overview Camera...',
-                (1210, 368),
-                font,
-                0.62,
-                (170, 185, 205),
-                2,
-                cv2.LINE_AA,
-            )
+            cv2.rectangle(canvas, (968, 42), (1912, 726), (31, 28, 27), -1)
+        cv2.rectangle(canvas, (967, 41), (1912, 726), hairline, 1)
 
-        # Subtle zone orientation callouts along bottom edge of Gazebo 3D view
-        cv2.rectangle(canvas, (984, 624), (1906, 648), (14, 18, 26), -1)
-        tiago_str = (
-            f'TIAGo ({tiago_xy[0]:.2f}, {tiago_xy[1]:.2f})'
-            if tiago_xy is not None
-            else 'TIAGo standby'
-        )
-        cv2.putText(
-            canvas,
-            f'GAUCHE: Stock + Bloc A (HC10DT)   |   CENTRE: Couloir {tiago_str}   |   DROITE: Bloc B (HC10 + Staubli TX2) + Expedition',
-            (992, 640),
-            font,
-            0.38,
-            (205, 222, 242),
-            1,
-            cv2.LINE_AA,
-        )
-        cv2.rectangle(canvas, (978, 60), (1912, 652), (66, 86, 116), 1)
-
-        # 4. Right Middle: Live ZED 2 Poste A & Poste B OpenCV QC HUDs (y=660..980 -> 2 x 462x320)
+        # 4. Right Bottom (2 x 468x344 at y=732..1076): Live ZED 2 Poste A & Poste B
         if za is not None:
-            canvas[660:980, 978:1440] = cv2.resize(za, (462, 320), interpolation=cv2.INTER_AREA)
+            canvas[732:1076, 968:1436] = _fit_cover_bgr(za, 468, 344)
         else:
-            cv2.rectangle(canvas, (978, 660), (1440, 980), (26, 32, 42), -1)
-            cv2.putText(
-                canvas, 'ZED 2 POSTE A (waiting...)', (1095, 820), font, 0.52, (160, 175, 195), 1
-            )
-        cv2.rectangle(canvas, (978, 660), (1440, 980), (66, 86, 116), 1)
+            cv2.rectangle(canvas, (968, 732), (1436, 1076), (31, 28, 27), -1)
+        cv2.rectangle(canvas, (967, 731), (1436, 1076), hairline, 1)
 
         if zb is not None:
-            canvas[660:980, 1450:1912] = cv2.resize(zb, (462, 320), interpolation=cv2.INTER_AREA)
+            canvas[732:1076, 1444:1912] = _fit_cover_bgr(zb, 468, 344)
         else:
-            cv2.rectangle(canvas, (1450, 660), (1912, 980), (26, 32, 42), -1)
-            cv2.putText(
-                canvas, 'ZED 2 POSTE B (waiting...)', (1565, 820), font, 0.52, (160, 175, 195), 1
-            )
-        cv2.rectangle(canvas, (1450, 660), (1912, 980), (66, 86, 116), 1)
-
-        # 5. Right Bottom: ROS 2 Live Telemetry Strip (x=978..1912, y=988..1072 -> 934x84)
-        cv2.rectangle(canvas, (978, 988), (1912, 1072), (12, 16, 23), -1)
-        cv2.rectangle(canvas, (978, 988), (1912, 1072), (52, 68, 92), 1)
-
-        if kpi is not None:
-            state_str = kpi.line_state or 'IDLE'
-            step_str = kpi.current_step_description or 'Cell ready'
-            oee_pct = kpi.oee_trs * 100.0 if kpi.oee_trs <= 1.01 else kpi.oee_trs
-            conf_pct = (
-                kpi.conformity_rate * 100.0 if kpi.conformity_rate <= 1.01 else kpi.conformity_rate
-            )
-            kpi_line = (
-                f'ROS 2: {state_str} | LOT: {kpi.active_batch_id or "-"} | '
-                f'PCS: {kpi.parts_completed}/{kpi.target_quantity} '
-                f'(1st:{kpi.parts_conforming_first_pass} TX2:{kpi.parts_reworked}) | '
-                f'QC:{conf_pct:.0f}% | OEE:{oee_pct:.1f}%'
-            )
-        else:
-            step_str = 'Connecting to ROS 2 supervision topics...'
-            kpi_line = 'ROS 2: INIT  |  Waiting for /usine40/kpi...'
-
-        if wp is not None and wp.part_id:
-            wp_line = (
-                f'TWIN: {wp.part_id} [{wp.stage} @ {wp.holder}]  '
-                f'quality={wp.quality_status}  rework={wp.rework_count}  |  t={elapsed_wall:5.1f}s'
-            )
-        else:
-            wp_line = f'TWIN: idle  |  elapsed={elapsed_wall:5.1f}s'
-
-        cv2.putText(canvas, kpi_line[:102], (990, 1012), font, 0.44, (120, 210, 255), 1, cv2.LINE_AA)
-        cv2.putText(
-            canvas, f'STEP: {step_str[:92]}', (990, 1038), font, 0.44, (240, 245, 250), 1, cv2.LINE_AA
-        )
-        cv2.putText(canvas, wp_line[:104], (990, 1062), font, 0.41, (175, 224, 175), 1, cv2.LINE_AA)
+            cv2.rectangle(canvas, (1444, 732), (1912, 1076), (31, 28, 27), -1)
+        cv2.rectangle(canvas, (1443, 731), (1912, 1076), hairline, 1)
 
         return canvas
 
@@ -441,12 +433,20 @@ def _parse_cam_pose(raw: str) -> tuple[float, float, float, float, float, float]
 
 def _grab_playwright_bgr(page) -> np.ndarray | None:
     try:
-        jpg_bytes = page.screenshot(type='jpeg', quality=92)
+        jpg_bytes = page.screenshot(type='jpeg', quality=94)
         buf = np.frombuffer(jpg_bytes, dtype=np.uint8)
         return cv2.imdecode(buf, cv2.IMREAD_COLOR)
     except Exception as exc:
         print(f'[REC][WARN] Playwright screenshot failed: {exc}', flush=True)
         return None
+
+
+def _set_live_cams(page, enabled: bool) -> None:
+    btn = page.locator('[data-testid="btn-toggle-mjpeg"]')
+    if btn.count() > 0:
+        is_open = btn.get_attribute('aria-pressed') == 'true'
+        if is_open != enabled:
+            btn.click()
 
 
 def _run_storyboard(
@@ -456,7 +456,7 @@ def _run_storyboard(
     t0: float,
     max_duration: float,
 ) -> None:
-    """Drive all 5 mandatory E2E storyboard phases live through the React IHM."""
+    """Drive all 5 mandatory E2E storyboard phases live through the strict-minimum React IHM."""
 
     def capture_for(duration_sec: float, sample_period: float, banner: str) -> None:
         t_end = time.monotonic() + duration_sec
@@ -482,61 +482,56 @@ def _run_storyboard(
         return False
 
     # ------------------------------------------------------------------
-    # PHASE 1: Live Connection + MJPEG Toggle + Lot 8 NL Fail-Closed & Valid PDDL
+    # PHASE 1: En ligne + Flux direct + Lot 8 NL Fail-Closed & Valid PDDL
     # ------------------------------------------------------------------
-    p1_banner = 'PHASE 1/5 : CONNEXION LIVE & LOT 8 NL -> PDDL (GARDE-FOU SANS CONVOYEUR A-B)'
-    print('[REC] Phase 1/5: Connected live state + MJPEG toggle + Lot 8 NL validation...', flush=True)
+    print('[REC] Phase 1/5: En ligne + Flux direct + Lot 8 NL validation...', flush=True)
 
     page.locator('[data-testid="tab-cell"]').click()
     if node.kpi is not None and (node.kpi.parts_completed > 0 or node.kpi.parts_scrapped > 0):
         page.locator('[data-testid="btn-reset-cell"]').click()
         page.wait_for_timeout(800)
-    mjpeg_btn = page.locator('[data-testid="btn-toggle-mjpeg"]')
-    if 'Flux MJPEG' in (mjpeg_btn.inner_text() or ''):
-        mjpeg_btn.click()
-    capture_for(1.8, 0.085, p1_banner)
+    _set_live_cams(page, True)
+    capture_for(2.0, 0.085, '1/5 · Synoptique CAO 1:1 & Flux direct ZED 2')
 
-    # Switch to Superviseur & L8 tab for forbidden Montrac A->B rejection test
+    # Switch to Superviseur tab for forbidden Montrac A->B rejection test
     page.locator('[data-testid="tab-supervisor"]').click()
-    capture_for(1.0, 0.085, p1_banner)
+    capture_for(0.9, 0.085, '1/5 · Superviseur · Consigne langage naturel → PDDL')
 
     page.locator('[data-testid="btn-nl-preset-reject"]').click()
-    capture_for(0.7, 0.085, 'PHASE 1/5 : TEST REJET FAIL-CLOSED (CONVOYEUR A->B INTERDIT)')
+    capture_for(0.6, 0.085, '1/5 · Test garde-fou · Convoyeur A→B interdit')
     page.locator('[data-testid="btn-nl-submit"]').click()
     capture_until(
         lambda: page.locator('.verdict-panel.rejected').count() > 0,
         timeout_sec=5.0,
         sample_period=0.085,
-        banner='PHASE 1/5 : TEST REJET FAIL-CLOSED (CONVOYEUR A->B INTERDIT)',
+        banner='1/5 · Test garde-fou · Convoyeur A→B interdit',
     )
-    capture_for(2.8, 0.085, 'PHASE 1/5 : REJETE PAR L1 - AUCUN CONVOYEUR BLOC A <-> BLOC B')
+    capture_for(2.6, 0.085, '1/5 · Rejeté fail-closed · Aucun convoyeur Bloc A ↔ Bloc B')
 
     # Submit valid 2-part TIAGo A->B + ZED 2 QC + Staubli rework prompt
     page.locator('[data-testid="btn-nl-preset-fr"]').click()
-    capture_for(0.7, 0.085, 'PHASE 1/5 : CONSIGNE NL VALIDE (TRANSFERT TIAGO A->B + QC + TX2)')
+    capture_for(0.6, 0.085, '1/5 · Consigne valide · Transfert TIAGo A→B + QC + Stäubli')
     page.locator('[data-testid="btn-nl-submit"]').click()
     capture_until(
         lambda: page.locator('.verdict-panel.validated').count() > 0,
         timeout_sec=6.0,
         sample_period=0.085,
-        banner='PHASE 1/5 : GENERATION & VALIDATION DU PLAN PDDL (TIAGO A->B)',
+        banner='1/5 · Validation PDDL · Transfert exclusif TIAGo',
     )
-    capture_for(2.8, 0.085, 'PHASE 1/5 : PLAN PDDL VALIDE PAR L1 (TRANSFERT TIAGO EXCLUSIF)')
+    capture_for(2.6, 0.085, '1/5 · Plan PDDL autorisé · 2 pièces · TIAGo A→B')
 
-    # Return to Cellule view, re-open MJPEG streams, and launch 2-part batch
+    # Return to Cellule view, collapse duplicate mini MJPEG thumbs so 200Hz DART physics runs at 1.00x RTF, and launch 2-part batch
     page.locator('[data-testid="tab-cell"]').click()
-    page.wait_for_timeout(200)
-    mjpeg_btn2 = page.locator('[data-testid="btn-toggle-mjpeg"]')
-    if 'Flux MJPEG' in (mjpeg_btn2.inner_text() or ''):
-        mjpeg_btn2.click()
-    capture_for(0.8, 0.085, 'PHASE 1/5 : LANCEMENT ORDRE 2 PIECES (PIECE #2 DEFAUT + REPRISE TX2)')
+    page.wait_for_timeout(150)
+    _set_live_cams(page, False)
+    capture_for(0.8, 0.085, '1/5 · Lancement ordre · 2 pièces (défaut Pièce #2 + reprise TX2)')
     page.locator('[data-testid="input-order-qty"]').fill('2')
     page.locator('[data-testid="select-order-defect"]').select_option('2')
     if not page.locator('[data-testid="chk-order-qc"]').is_checked():
         page.locator('[data-testid="chk-order-qc"]').check()
     if not page.locator('[data-testid="chk-order-rework"]').is_checked():
         page.locator('[data-testid="chk-order-rework"]').check()
-    capture_for(0.8, 0.085, 'PHASE 1/5 : LANCEMENT ORDRE 2 PIECES (PIECE #2 DEFAUT + REPRISE TX2)')
+    capture_for(0.7, 0.085, '1/5 · Lancement ordre · 2 pièces (défaut Pièce #2 + reprise TX2)')
     page.locator('[data-testid="btn-launch-order"]').click()
 
     # Wait for batch to enter RUNNING
@@ -544,14 +539,16 @@ def _run_storyboard(
         lambda: node.kpi is not None and node.kpi.line_state == 'RUNNING',
         timeout_sec=10.0,
         sample_period=0.10,
-        banner='PHASE 2/5 : DEMARRAGE LOT - PIECE #1 NOMINALE',
+        banner='2/5 · Démarrage lot · Pièce #1 nominale',
     )
 
     # ------------------------------------------------------------------
     # PHASES 2 & 3: Part 1 (Nominal) & Part 2 (Injected Defect + Staubli TX2 Rework)
     # ------------------------------------------------------------------
     print('[REC] Phases 2 & 3: Capturing live 2-part batch (Nominal + Staubli Rework)...', flush=True)
-    batch_deadline = time.monotonic() + max(180.0, max_duration - (time.monotonic() - t0) - 30.0)
+    shown_zed_modal = False
+    modal_opened_at = 0.0
+    batch_deadline = time.monotonic() + max(320.0, max_duration - (time.monotonic() - t0) - 30.0)
     while time.monotonic() < batch_deadline:
         t_step = time.monotonic()
         _, _, _, kpi, _, wp, _ = node.snapshot_state()
@@ -569,6 +566,14 @@ def _run_storyboard(
         ):
             break
 
+        # Close native <dialog> lightbox cleanly with Escape after ~1.8s video showcase
+        if modal_opened_at > 0.0 and (time.monotonic() - modal_opened_at) >= 3.2:
+            try:
+                page.keyboard.press('Escape')
+            except Exception:
+                pass
+            modal_opened_at = 0.0
+
         if (done_cnt + scrapped_cnt) == 0:
             if (
                 ('tiago' in holder_low and stage_up == 'OP1_DONE')
@@ -577,14 +582,14 @@ def _run_storyboard(
                 or 'bloc b' in step_low
                 or 'corridor' in step_low
             ):
-                banner = 'PHASE 2/5 : PIECE #1 - TRANSFERT TIAGO EXCLUSIF BLOC A -> BLOC B'
-                period = 0.26
+                banner = '2/5 · Pièce #1 · Transfert TIAGo Bloc A → Bloc B'
+                period = 0.34
             elif 'zed' in step_low or 'qc' in step_low or 'inspect' in step_low:
-                banner = 'PHASE 2/5 : PIECE #1 - CONTROLE QUALITE ZED 2 [CONFORME OK]'
-                period = 0.22
-            else:
-                banner = 'PHASE 2/5 : PIECE #1 NOMINALE - STOCK -> POSTE A -> TIAGO -> POSTE B -> EXP'
+                banner = '2/5 · Pièce #1 · Contrôle ZED 2 [Conforme OK]'
                 period = 0.28
+            else:
+                banner = '2/5 · Pièce #1 · Stock → Poste A → TIAGo → Poste B → Expédition'
+                period = 0.38
         else:
             if (
                 qual_up in ('DEFECTIVE', 'NON_CONFORMING')
@@ -595,17 +600,30 @@ def _run_storyboard(
                 or 'montrac' in step_low
                 or 'slot_3' in step_low
             ):
-                banner = 'PHASE 3/5 : PIECE #2 BIAIS +30 deg ZED 2 [NOK] -> RAIL B -> TX2'
-                period = 0.24
+                banner = '3/5 · Pièce #2 · Défaut ZED 2 [NOK] → Montrac B → Reprise Stäubli TX2'
+                period = 0.32
+                if (
+                    not shown_zed_modal
+                    and qual_up in ('DEFECTIVE', 'NON_CONFORMING')
+                    and ('montrac' in step_low or 'slot_3' in step_low)
+                ):
+                    try:
+                        zbtn = page.locator('[data-testid="btn-zoom-cam-b"]')
+                        if zbtn.count() > 0:
+                            zbtn.click()
+                            shown_zed_modal = True
+                            modal_opened_at = time.monotonic()
+                    except Exception:
+                        pass
             elif (
                 ('tiago' in holder_low and stage_up == 'OP1_DONE')
                 or 'poste a -> poste b' in step_low
             ):
-                banner = 'PHASE 3/5 : PIECE #2 - TRANSFERT TIAGO EXCLUSIF BLOC A -> BLOC B'
-                period = 0.26
+                banner = '3/5 · Pièce #2 · Transfert TIAGo Bloc A → Bloc B'
+                period = 0.34
             else:
-                banner = 'PHASE 3/5 : PIECE #2 - RE-CONTROLE ZED 2 [OK] & EXPEDITION (2/2)'
-                period = 0.28
+                banner = '3/5 · Pièce #2 · Re-contrôle ZED 2 [OK] & Expédition (2/2)'
+                period = 0.38
 
         ihm_bgr = _grab_playwright_bgr(page)
         write_frame(ihm_bgr, banner, time.monotonic() - t0)
@@ -614,56 +632,72 @@ def _run_storyboard(
         if rem > 0.005:
             time.sleep(rem)
 
-    capture_for(1.4, 0.080, 'PHASE 3/5 : LOT 2/2 TERMINE AVEC SUCCES (1 REPRISE STAUBLI TX2)')
+    if modal_opened_at > 0.0:
+        try:
+            page.keyboard.press('Escape')
+        except Exception:
+            pass
+
+    capture_for(1.4, 0.080, '3/5 · Lot 2/2 terminé · 1 reprise Stäubli TX2')
 
     # ------------------------------------------------------------------
     # PHASE 4: Safety - ISO/TS 15066 Operator Zone + Global E-Stop Latch & Reset
     # ------------------------------------------------------------------
     print('[REC] Phase 4/5: Demonstrating ISO/TS 15066 human zone & Global E-Stop...', flush=True)
-    # Command TIAGo GO_HOME from Expedition to central collaborative box before human zone test
     node.send_tiago_home_async()
     capture_until(
         lambda: node.tiago_xy is not None and abs(node.tiago_xy[0] - (-12.80)) < 0.85,
-        timeout_sec=14.0,
-        sample_period=0.16,
-        banner='PHASE 4/5 : RETOUR TIAGO EN ZONE COLLABORATIVE CENTRALE (ISO/TS 15066)',
+        timeout_sec=28.0,
+        sample_period=0.18,
+        banner='4/5 · Retour TIAGo en zone collaborative centrale',
     )
     page.locator('[data-testid="btn-human-toggle"]').click()
     capture_until(
         lambda: node.safety is not None and node.safety.human_in_collab_zone,
         timeout_sec=3.0,
         sample_period=0.080,
-        banner='PHASE 4/5 : SECURITE ISO/TS 15066 - OPERATEUR EN ZONE COLLABORATIVE',
+        banner='4/5 · Sécurité ISO/TS 15066 · Opérateur en zone collaborative',
     )
-    capture_for(2.8, 0.080, 'PHASE 4/5 : SECURITE ISO/TS 15066 - BRIDAGE VITESSE TIAGO & ALERTE IHM')
+    capture_for(2.6, 0.080, '4/5 · Sécurité ISO/TS 15066 · Arrêt collaboratif TIAGo')
 
     page.locator('[data-testid="btn-human-toggle"]').click()
-    capture_for(1.4, 0.080, 'PHASE 4/5 : ZONE COLLABORATIVE DEGAGEE - VITESSE NOMINALE 100%')
+    capture_for(1.3, 0.080, '4/5 · Zone collaborative dégagée · Reprise nominale')
 
     page.locator('[data-testid="btn-estop-toggle"]').click()
     capture_until(
         lambda: node.safety is not None and node.safety.estop_active,
         timeout_sec=3.0,
         sample_period=0.080,
-        banner='PHASE 4/5 : ARRET D URGENCE GLOBAL (E-STOP VERROUILLE IHM + SIM)',
+        banner="4/5 · Arrêt d'urgence global verrouillé (IHM + Simulation)",
     )
-    capture_for(2.8, 0.080, 'PHASE 4/5 : ARRET D URGENCE GLOBAL (E-STOP VERROUILLE IHM + SIM)')
+    capture_for(2.6, 0.080, "4/5 · Arrêt d'urgence global verrouillé (IHM + Simulation)")
 
     page.locator('[data-testid="btn-estop-toggle"]').click()
     capture_until(
         lambda: node.safety is not None and not node.safety.estop_active,
         timeout_sec=3.0,
         sample_period=0.080,
-        banner='PHASE 4/5 : DEVERROUILLAGE E-STOP & REPRISE SECURITE CELLULE',
+        banner="4/5 · Réarmement arrêt d'urgence · Cellule nominale",
     )
-    capture_for(1.4, 0.080, 'PHASE 4/5 : CELLULE OPERATIONNELLE (CELL SAFE)')
+    capture_for(1.2, 0.080, '4/5 · Cellule opérationnelle')
 
     # ------------------------------------------------------------------
-    # PHASE 5: Finale - Superviseur & L8 View (OEE/TRS, 2/2 Parts, 1 Rework, Traceability)
+    # PHASE 5: Finale - Superviseur View (2/2 Parts, 100% Conformity, 1 Rework + Light Theme)
     # ------------------------------------------------------------------
-    print('[REC] Phase 5/5: Switching to Superviseur & L8 KPIs finale...', flush=True)
+    print('[REC] Phase 5/5: Switching to Superviseur KPIs finale + ISA-101 Light preview...', flush=True)
     page.locator('[data-testid="tab-supervisor"]').click()
-    capture_for(4.5, 0.080, 'PHASE 5/5 : BILAN SUPERVISEUR - 2/2 PIECES, 1 REPRISE TX2 & OEE/TRS')
+    capture_for(2.8, 0.080, '5/5 · Bilan Superviseur · 2/2 pièces · 100 % conformité · 1 reprise')
+
+    # Briefly showcase crisp ISA-101 Light Engineering Paper theme on Cellule + Superviseur (~2.2s)
+    page.locator('[data-testid="tab-cell"]').click()
+    page.wait_for_timeout(120)
+    theme_btn = page.locator('[data-testid="btn-theme-toggle"]')
+    if theme_btn.count() > 0:
+        theme_btn.click()
+        capture_for(2.0, 0.080, '5/5 · Thème Clair ISA-101 · Synoptique CAO 1:1 & Bilan 2/2')
+        theme_btn.click()
+        page.locator('[data-testid="tab-supervisor"]').click()
+        capture_for(1.2, 0.080, '5/5 · Bilan Superviseur · 2/2 pièces · 100 % conformité · 1 reprise')
 
 
 def main() -> int:
@@ -732,7 +766,6 @@ def main() -> int:
         stderr=subprocess.DEVNULL,
     )
 
-    # Wait briefly for pre-embedded world overview_camera first; spawn dynamically only if absent
     t_pre = time.monotonic()
     while node.overview_bgr is None and time.monotonic() - t_pre < 4.0:
         time.sleep(0.20)
@@ -765,6 +798,10 @@ def main() -> int:
         flush=True,
     )
 
+    # Stage MP4 inside local /tmp filesystem to avoid WSL 9P / bind-mount EIO muxing stalls,
+    # then copy atomically to args.output upon completion.
+    stage_out = os.path.join(tempfile.gettempdir(), f'usine40_e2e_stage_{os.getpid()}.mp4')
+
     ffmpeg_cmd = [
         'ffmpeg',
         '-y',
@@ -785,12 +822,12 @@ def main() -> int:
         '-preset',
         'medium',
         '-crf',
-        '21',
+        '20',
         '-pix_fmt',
         'yuv420p',
         '-movflags',
         '+faststart',
-        args.output,
+        stage_out,
     ]
     ff_log = open('/tmp/usine40_ffmpeg.log', 'w', encoding='utf-8')
     ff = subprocess.Popen(
@@ -812,13 +849,17 @@ def main() -> int:
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True)
-            # 1140x1173 matches 960x988 panel aspect ratio (0.9717) with zero scroll cutoff
-            page = browser.new_page(viewport={'width': 1140, 'height': 1173})
+            # Native 1:1 960x1044 viewport (>= 840px split threshold -> side-by-side CAD + rail, zero scaling blur)
+            page = browser.new_page(viewport={'width': 960, 'height': 1044})
             print(f'[REC] Opening live React IHM at {args.ihm_url} ...', flush=True)
             page.goto(args.ihm_url, wait_until='domcontentloaded', timeout=30000)
-            page.wait_for_selector('.source-pill.live', timeout=25000)
-            page.wait_for_timeout(600)
-            print('[REC] IHM connected ("Simulation ROS 2 Live" active)!', flush=True)
+            page.wait_for_selector('.top-status-cluster .scada-tag.ok', timeout=25000)
+            page.wait_for_function(
+                '() => !document.querySelector(\'[data-testid="btn-launch-order"]\')?.disabled',
+                timeout=15000,
+            )
+            page.wait_for_timeout(500)
+            print('[REC] IHM connected ("En ligne" active)!', flush=True)
 
             if args.passive:
                 while time.monotonic() - t0 < args.max_duration:
@@ -829,7 +870,7 @@ def main() -> int:
                     ihm_bgr = _grab_playwright_bgr(page)
                     write_frame(
                         ihm_bgr,
-                        'SIMULATION ROS 2 + GAZEBO HARMONIC + IHM REACT LIVE',
+                        'Salle 315 · Simulation ROS 2 + Gazebo Harmonic en ligne',
                         time.monotonic() - t0,
                     )
                     rem = args.sample_period - (time.monotonic() - t_step)
@@ -856,11 +897,11 @@ def main() -> int:
 
     raw_dur = frames / float(args.fps)
     out_fps = args.fps
-    if not args.passive and os.path.exists(args.output) and (raw_dur > 98.0 or args.fps != 20):
+    if not args.passive and os.path.exists(stage_out) and (raw_dur > 98.0 or args.fps != 20):
         target_dur = 90.0 if raw_dur > 98.0 else raw_dur
         pts_scale = min(1.0, target_dur / max(1.0, raw_dur))
-        tmp_raw = args.output + '.raw.mp4'
-        os.replace(args.output, tmp_raw)
+        tmp_raw = stage_out + '.raw.mp4'
+        os.replace(stage_out, tmp_raw)
         print(
             f'[REC] Normalizing {frames} raw frames ({raw_dur:.1f}s @ {args.fps}fps) -> '
             f'{raw_dur * pts_scale:.1f}s @ 20fps H.264...',
@@ -884,7 +925,7 @@ def main() -> int:
                 'yuv420p',
                 '-movflags',
                 '+faststart',
-                args.output,
+                stage_out,
             ],
             check=True,
             stdout=subprocess.DEVNULL,
@@ -897,6 +938,10 @@ def main() -> int:
         frames = int(round(vid_dur * out_fps))
     else:
         vid_dur = raw_dur
+
+    if os.path.exists(stage_out):
+        shutil.copyfile(stage_out, args.output)
+        os.remove(stage_out)
 
     size_mb = os.path.getsize(args.output) / (1024 * 1024) if os.path.exists(args.output) else 0.0
     print(
